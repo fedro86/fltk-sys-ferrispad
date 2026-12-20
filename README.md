@@ -16,12 +16,29 @@ fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "<comm
 
 ## Where it starts from
 
-The first commit is the `fltk-sys` 1.5.24 crate exactly as published on
-crates.io. It was built from fltk-rs commit
+The first commit, `dcb760a`, is the `fltk-sys` 1.5.24 crate from
+crates.io (sha256 `1c4875e0…`, built from fltk-rs commit
 [`fbc13b491ac5a4d2030cefde61d6659f714cedc4`](https://github.com/fltk-rs/fltk-rs/tree/fbc13b491ac5a4d2030cefde61d6659f714cedc4/fltk-sys),
-as its `fltk-sys/.cargo_vcs_info.json` records. Each commit after it is
-FerrisPad's patch, so `git diff <first commit> HEAD` shows the whole
-patch.
+as its `fltk-sys/.cargo_vcs_info.json` records), with two differences
+from the published crate:
+
+- `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` already has fltk-sys's own
+  `cfltk/fltk.patch` applied. `build/source.rs` applies that patch on
+  Windows before it builds (`git apply`, whose failure on an already
+  patched file it ignores), and the file is compiled only on Windows, so
+  the built library is the same on every platform;
+- 13 `Makefile`s, `makesrcdist` and 9 git files (`.gitignore`,
+  `.gitattributes`, `.github/`, `.gitlab-ci.yml`) under
+  `fltk-sys/cfltk/fltk/` are missing. The build uses cmake, which reads
+  none of them.
+
+So `dcb760a` is not a byte-for-byte copy of the crate. A rebase onto a
+later `fltk-sys` should start from the unpacked `.crate` file, not from
+a cargo registry copy that a build may have changed.
+
+Each commit after `dcb760a` is FerrisPad's patch, or this README, so
+`git diff dcb760a HEAD -- fltk-sys` shows the whole patch. The README
+commits change no code.
 
 ## What the patch changes
 
