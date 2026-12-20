@@ -2295,6 +2295,16 @@ struct Fl_Text_Display::Bidi_Piece {
 
 static Fl_Text_Display::Bidi_Hook bidi_hook_ = 0;
 
+/* The bytes of a visual line the layout covers: without its newline, and
+ without a CRLF file's CR (a paragraph separator to the bidi algorithm,
+ nothing to draw). */
+static int bidi_text_len(const char *lineStr, int lineLen) {
+  int len = lineLen;
+  if (len > 0 && lineStr[len-1] == '\n') len--;
+  if (len > 0 && lineStr[len-1] == '\r') len--;
+  return len;
+}
+
 /** Sets the bidi hook (fork, T0224). NULL turns the bidi layout off. */
 void Fl_Text_Display::bidi_hook(Bidi_Hook hook) { bidi_hook_ = hook; }
 
@@ -2324,14 +2334,12 @@ int Fl_Text_Display::bidi_layout(int lineStartPos, const char *lineStr, int line
   *pieces = NULL;
   *total = 0;
   if (!bidi_hook_ || !lineStr || lineStartPos < 0) return -1;
-  int len = lineLen;
-  if (len > 0 && lineStr[len-1] == '\n') len--;
-  // A CRLF file's CR stays out of the layout (a paragraph separator to the
-  // bidi algorithm, nothing to draw): the cursor after it is at the end.
-  if (len > 0 && lineStr[len-1] == '\r') len--;
+  int len = bidi_text_len(lineStr, lineLen);
   if (!mParagraphRTL) {
     // Every right-to-left letter and mark starts with a byte >= 0xD6
     // (U+0590 and up); Latin, Greek and Cyrillic text never asks the hook.
+    // (A line with none of them reads left to right in either paragraph
+    // mode the hook knows: left to right, or each line's own direction.)
     int i;
     for (i = 0; i < len; i++)
       if ((unsigned char)lineStr[i] >= 0xD6) break;
@@ -2424,8 +2432,7 @@ int Fl_Text_Display::handle_vline_bidi(int mode, int lineStartPos, const char *l
                                        int lineLen, const Bidi_Piece *pieces, int nPieces,
                                        double total, int Y, int rightClip, int cursorPos,
                                        int fromZero) const {
-  int len = lineLen;
-  if (len > 0 && lineStr[len-1] == '\n') len--;
+  int len = bidi_text_len(lineStr, lineLen);
   double X0 = text_area.x - mHorizOffset;  // window x of "zero"
 
   if (mode == GET_WIDTH)
@@ -2434,9 +2441,11 @@ int Fl_Text_Display::handle_vline_bidi(int mode, int lineStartPos, const char *l
   if (mode == FIND_INDEX) {
     double xz = rightClip - (fromZero ? 0 : X0);
     if (nPieces == 0) return lineStartPos;
-    double minX = pieces[0].x, maxX = pieces[nPieces-1].x + pieces[nPieces-1].w;
-    if (xz < minX) return lineStartPos + (mParagraphRTL ? len : 0);
-    if (xz >= maxX) return lineStartPos + (mParagraphRTL ? 0 : len);
+    // Outside the line: its nearest visual edge (the leftmost piece's left
+    // edge, the rightmost piece's right edge, in logical terms).
+    const Bidi_Piece &first = pieces[0], &last = pieces[nPieces-1];
+    if (xz < first.x) return lineStartPos + (first.rtl ? first.end : first.start);
+    if (xz >= last.x + last.w) return lineStartPos + (last.rtl ? last.start : last.end);
     int k;
     for (k = 0; k < nPieces - 1; k++)
       if (xz < pieces[k].x + pieces[k].w) break;
@@ -2526,6 +2535,8 @@ int Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos) const {
   int np = bidi_layout(lineStartPos, lineStr, lineLen, &p, &total);
   if (np < 0) { free(lineStr); return INT_MIN; }
   int off = pos - lineStartPos;
+  int len = bidi_text_len(lineStr, lineLen);
+  if (off > len) off = len;  // after a CRLF file's CR: the line's end
   double x;
   int k;
   for (k = 0; k < np; k++)
@@ -2534,9 +2545,8 @@ int Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos) const {
     for (k = 0; k < np; k++)
       if (p[k].start < off && off <= p[k].end) break;
   if (k == np) {
-    // empty line, or past it: the paragraph's end edge
-    if (np == 0) x = mParagraphRTL ? text_area.w : 0;
-    else x = mParagraphRTL ? p[0].x : p[np-1].x + p[np-1].w;
+    // an empty line: the paragraph's start edge
+    x = mParagraphRTL ? text_area.w : 0;
   } else {
     double wp = bidi_piece_prefix(lineStr, p[k], off);
     x = p[k].rtl ? p[k].x + p[k].w - wp : p[k].x + wp;

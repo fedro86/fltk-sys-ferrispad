@@ -470,13 +470,15 @@ public:
    Bidi hook (FerrisPad fork, T0224): computes a line's visual runs.
 
    Called with one visual line of UTF-8 \p text (\p len bytes, no newline)
-   and the paragraph direction (\p rtl nonzero for right to left). It
+   and the paragraph mode: \p rtl nonzero for right to left; zero for the
+   default, where the application chooses each line's direction (FerrisPad:
+   from its first strong letter) and the line is laid out from the left. It
    writes up to \p max_runs runs into \p runs, three ints each: the
    run's first byte, the byte after its last, and its bidi embedding level
    (odd: right to left), in visual order from left to right. It returns
    the number of runs (call again with a larger array when that is more
-   than \p max_runs), or 0 when the line needs no bidi layout (no
-   right-to-left character in a left-to-right paragraph).
+   than \p max_runs), 0 when the line needs no bidi layout (it reads left
+   to right, as FLTK draws it), or -1 when it cannot be laid out.
    */
   typedef int (*Bidi_Hook)(const char *text, int len, int rtl, int *runs, int max_runs);
   static void bidi_hook(Bidi_Hook hook);
