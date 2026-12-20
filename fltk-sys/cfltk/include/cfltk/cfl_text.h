@@ -444,6 +444,13 @@ DISPLAY_DECLARE(Fl_Simple_Terminal)
 
 void Fl_delete_stable(void *);
 
+// Bidi layout (FerrisPad fork, T0224)
+void Fl_Text_Display_set_bidi_hook(
+    int (*hook)(const char *, int, int, int *, int)
+);
+void Fl_Text_Editor_set_paragraph_rtl(Fl_Text_Editor *self, int rtl);
+int Fl_Text_Editor_paragraph_rtl(const Fl_Text_Editor *self);
+
 #ifdef __cplusplus
 }
 #endif

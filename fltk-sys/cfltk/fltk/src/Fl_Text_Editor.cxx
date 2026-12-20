@@ -660,6 +660,10 @@ int Fl_Text_Editor::handle_key() {
 
   int key = Fl::event_key(), state = Fl::event_state(), c = Fl::event_text()[0];
   state &= FL_SHIFT|FL_CTRL|FL_ALT|FL_META; // only care about these states
+  // fork, T0224: in a right-to-left paragraph, Left moves on in reading
+  // order (logically forward) and Right moves back
+  if (paragraph_rtl() && (key == FL_Left || key == FL_Right))
+    key = (key == FL_Left) ? FL_Right : FL_Left;
   Key_Func f;
   f = bound_key_function(key, state, global_key_bindings);
   if (!f) f = bound_key_function(key, state, key_bindings);

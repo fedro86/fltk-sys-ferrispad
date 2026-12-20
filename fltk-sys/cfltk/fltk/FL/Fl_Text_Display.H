@@ -466,6 +466,25 @@ public:
   void linenumber_format(const char* val);
   const char* linenumber_format() const;
 
+  /**
+   Bidi hook (FerrisPad fork, T0224): computes a line's visual runs.
+
+   Called with one visual line of UTF-8 \p text (\p len bytes, no newline)
+   and the paragraph direction (\p rtl nonzero for right to left). It
+   writes up to \p max_runs runs into \p runs, three ints each: the
+   run's first byte, the byte after its last, and its bidi embedding level
+   (odd: right to left), in visual order from left to right. It returns
+   the number of runs (call again with a larger array when that is more
+   than \p max_runs), or 0 when the line needs no bidi layout (no
+   right-to-left character in a left-to-right paragraph).
+   */
+  typedef int (*Bidi_Hook)(const char *text, int len, int rtl, int *runs, int max_runs);
+  static void bidi_hook(Bidi_Hook hook);
+  static Bidi_Hook bidi_hook();
+  void paragraph_rtl(int rtl);
+  /** Whether the paragraphs are laid out right to left (fork, T0224). */
+  int paragraph_rtl() const { return mParagraphRTL; }
+
 protected:
   // Most (all?) of this stuff should only be called from resize() or
   // draw().
@@ -497,6 +516,18 @@ protected:
                    int lineStart, int lineLen, int leftChar, int rightChar,
                    int topClip, int bottomClip,
                    int leftClip, int rightClip) const;
+
+  // Bidi layout of one visual line (fork, T0224): see Fl_Text_Display.cxx.
+  struct Bidi_Piece;
+  int bidi_layout(int lineStartPos, const char *lineStr, int lineLen,
+                  Bidi_Piece **pieces, double *total) const;
+  int handle_vline_bidi(int mode, int lineStartPos, const char *lineStr,
+                        int lineLen, const Bidi_Piece *pieces, int nPieces,
+                        double total, int Y, int rightClip, int cursorPos,
+                        int fromZero) const;
+  double bidi_piece_prefix(const char *lineStr, const Bidi_Piece &p, int upTo) const;
+  int bidi_x(int lineStartPos, int lineLen, int pos) const;
+  int cursor_x_from_zero(int lineStartPos, int pos) const;
 
   int handle_rmb(int readonly);
 
@@ -668,6 +699,9 @@ protected:
   Fl_Color    linenumber_bgcolor_;
   Fl_Align    linenumber_align_;
   const char* linenumber_format_;
+
+  // Paragraph direction (fork, T0224): 0 left to right, 1 right to left.
+  int mParagraphRTL;
 };
 
 #endif

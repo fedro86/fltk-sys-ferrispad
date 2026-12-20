@@ -14,6 +14,10 @@ pub fn build(manifest_dir: &Path, target_triple: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed=cfltk/fltk.patch");
     println!("cargo:rerun-if-changed=cfltk/include");
     println!("cargo:rerun-if-changed=cfltk/src");
+    // fork, T0224: the patched FLTK sources
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Editor.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/FL/Fl_Text_Display.H");
     if target_triple.contains("darwin") {
         println!("cargo:rerun-if-env-changed=SDKROOT");
     }

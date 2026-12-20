@@ -996,3 +996,19 @@ DISPLAY_DEFINE(Fl_Simple_Terminal)
 void Fl_delete_stable(void *stable) {
     delete[] (Fl_Text_Display::Style_Table_Entry *)stable;
 }
+
+// Bidi layout (FerrisPad fork, T0224): see Fl_Text_Display::bidi_hook().
+void Fl_Text_Display_set_bidi_hook(
+    int (*hook)(const char *, int, int, int *, int)
+) {
+    LOCK(Fl_Text_Display::bidi_hook(hook));
+}
+
+void Fl_Text_Editor_set_paragraph_rtl(Fl_Text_Editor *self, int rtl) {
+    LOCK(self->paragraph_rtl(rtl));
+}
+
+int Fl_Text_Editor_paragraph_rtl(const Fl_Text_Editor *self) {
+    LOCK(auto ret = self->paragraph_rtl());
+    return ret;
+}

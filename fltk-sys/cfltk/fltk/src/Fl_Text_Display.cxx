@@ -152,6 +152,7 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mModifyingTabDistance = 0;    // XXX: UNUSED
   mColumnScale = 0;
   mCursor_color = FL_FOREGROUND_COLOR;
+  mParagraphRTL = 0;            // fork, T0224
 
   mHScrollBar = new Fl_Scrollbar(0,0,1,1);
   mHScrollBar->callback((Fl_Callback*)h_scrollbar_cb, this);
@@ -1122,7 +1123,13 @@ int Fl_Text_Display::position_to_xy( int pos, int* X, int* Y ) const {
    the first empty line, don't try to get or scan the text  */
   lineStartPos = mLineStarts[visLineNum];
   if ( lineStartPos == -1 ) {
-    *X = text_area.x - mHorizOffset;
+    *X = text_area.x - mHorizOffset + (mParagraphRTL ? text_area.w : 0); // fork, T0224
+    return 1;
+  }
+  // fork, T0224: a line laid out by the bidi path places its cursor itself
+  int bx = bidi_x(lineStartPos, vline_length(visLineNum), pos);
+  if (bx != INT_MIN) {
+    *X = text_area.x + bx - mHorizOffset;
     return 1;
   }
   *X = text_area.x + handle_vline(GET_WIDTH, lineStartPos, pos-lineStartPos, 0, 0, 0, 0, 0, 0) - mHorizOffset;
@@ -1363,8 +1370,7 @@ int Fl_Text_Display::move_up() {
   if (mCursorPreferredXPos >= 0)
     xPos = mCursorPreferredXPos;
   else
-    xPos = handle_vline(GET_WIDTH, lineStartPos, mCursorPos-lineStartPos,
-                        0, 0, 0, 0, 0, INT_MAX);
+    xPos = cursor_x_from_zero(lineStartPos, mCursorPos); // fork, T0224
 
   /* count forward from the start of the previous line to reach the column */
   if ( visLineNum != -1 && visLineNum != 0 )
@@ -1405,8 +1411,7 @@ int Fl_Text_Display::move_down() {
   if (mCursorPreferredXPos >= 0) {
     xPos = mCursorPreferredXPos;
   } else {
-    xPos = handle_vline(GET_WIDTH, lineStartPos, mCursorPos-lineStartPos,
-                        0, 0, 0, 0, 0, INT_MAX);
+    xPos = cursor_x_from_zero(lineStartPos, mCursorPos); // fork, T0224
   }
 
   int nextLineStartPos = skip_lines( lineStartPos, 1, true );
@@ -2086,6 +2091,24 @@ int Fl_Text_Display::handle_vline(
     cursor_pos = 1;
   }
 
+  // fork, T0224: a line with a right-to-left character, or any line of a
+  // right-to-left paragraph, is laid out in visual runs. Every other line
+  // goes on below, on FLTK's own path, unchanged.
+  if (lineStr) {
+    Bidi_Piece *pieces = NULL;
+    double total = 0;
+    int nPieces = bidi_layout(lineStartPos, lineStr, lineLen, &pieces, &total);
+    if (nPieces >= 0) {
+      int fromZero = (mode==FIND_INDEX_FROM_ZERO);
+      int ret = handle_vline_bidi(fromZero ? FIND_INDEX : mode, lineStartPos,
+                                  lineStr, lineLen, pieces, nPieces, total,
+                                  Y, rightClip, cursor_pos, fromZero);
+      free(pieces);
+      free(lineStr);
+      return ret;
+    }
+  }
+
   if (mode==GET_WIDTH) {
     X = 0;
   } else if (mode==FIND_INDEX_FROM_ZERO) {
@@ -2241,6 +2264,295 @@ int Fl_Text_Display::handle_vline(
   free(lineStr);
   IS_UTF8_ALIGNED2(buffer(), (lineStartPos+lineLen))
   return lineStartPos + lineLen;
+}
+
+
+// ---------------------------------------------------------------------
+// Bidi layout (FerrisPad fork of fltk-sys, T0224)
+//
+// The levels and the visual order of a line come from the application,
+// through Fl_Text_Display::bidi_hook() (FerrisPad computes them in Rust
+// with the unicode-bidi crate). The line is cut into pieces: one per
+// visual run, cut again at every style change and every tab. Each piece is
+// drawn with one fl_draw() call, which shapes it; a direction mark in
+// front of the piece gives the platform's shaper the run's direction.
+// Selection and highlight changes inside a piece do not cut it: the piece
+// is drawn whole, clipped to each sub-range's visual x range (STR #2531's
+// way, in visual coordinates), so Arabic letters keep joining across them.
+//
+// x coordinates in the layout are "from zero": from the text area's left
+// edge, before horizontal scrolling. A left-to-right paragraph starts at
+// 0; a right-to-left paragraph ends at text_area.w.
+// ---------------------------------------------------------------------
+
+struct Fl_Text_Display::Bidi_Piece {
+  int start, end;   // bytes into the line, logical order
+  int style;        // style of the first character (font and color)
+  int rtl;          // odd bidi level: drawn right to left
+  int tab;          // a single tab character
+  double x, w;      // from zero
+};
+
+static Fl_Text_Display::Bidi_Hook bidi_hook_ = 0;
+
+/** Sets the bidi hook (fork, T0224). NULL turns the bidi layout off. */
+void Fl_Text_Display::bidi_hook(Bidi_Hook hook) { bidi_hook_ = hook; }
+
+/** The bidi hook (fork, T0224), or NULL. */
+Fl_Text_Display::Bidi_Hook Fl_Text_Display::bidi_hook() { return bidi_hook_; }
+
+/** Lays the paragraphs out right to left (nonzero) or left to right
+ (fork, T0224), and redraws. */
+void Fl_Text_Display::paragraph_rtl(int rtl) {
+  rtl = rtl ? 1 : 0;
+  if (rtl == mParagraphRTL) return;
+  mParagraphRTL = rtl;
+  mCursorPreferredXPos = -1;
+  display_needs_recalc();
+  redraw();
+}
+
+/*
+ Lays one visual line out, or returns -1 when FLTK's own path draws it:
+ no hook, or a left-to-right paragraph and no right-to-left character in
+ the line. Otherwise returns the number of pieces (0 for an empty line of
+ a right-to-left paragraph), in visual order from left to right, in a
+ malloc'ed array the caller frees, and their total width.
+ */
+int Fl_Text_Display::bidi_layout(int lineStartPos, const char *lineStr, int lineLen,
+                                 Bidi_Piece **pieces, double *total) const {
+  *pieces = NULL;
+  *total = 0;
+  if (!bidi_hook_ || !lineStr || lineStartPos < 0) return -1;
+  int len = lineLen;
+  if (len > 0 && lineStr[len-1] == '\n') len--;
+  // A CRLF file's CR stays out of the layout (a paragraph separator to the
+  // bidi algorithm, nothing to draw): the cursor after it is at the end.
+  if (len > 0 && lineStr[len-1] == '\r') len--;
+  if (!mParagraphRTL) {
+    // Every right-to-left letter and mark starts with a byte >= 0xD6
+    // (U+0590 and up); Latin, Greek and Cyrillic text never asks the hook.
+    int i;
+    for (i = 0; i < len; i++)
+      if ((unsigned char)lineStr[i] >= 0xD6) break;
+    if (i == len) return -1;
+  }
+  int stackRuns[3*32];
+  int *runs = stackRuns;
+  int n = len ? bidi_hook_(lineStr, len, mParagraphRTL, runs, 32) : 0;
+  if (n > 32) {
+    runs = (int*)malloc(sizeof(int) * 3 * n);
+    if (!runs) return -1;
+    int n2 = bidi_hook_(lineStr, len, mParagraphRTL, runs, n);
+    if (n2 != n) { free(runs); return -1; }
+  }
+  if (n < 0 || (n == 0 && (len > 0 || !mParagraphRTL))) {
+    if (runs != stackRuns) free(runs);
+    return -1;
+  }
+  // At most one piece per byte.
+  Bidi_Piece *p = (Bidi_Piece*)malloc(sizeof(Bidi_Piece) * (len + 1));
+  if (!p) {
+    if (runs != stackRuns) free(runs);
+    return -1;
+  }
+  int np = 0;
+  for (int r = 0; r < n; r++) {
+    int rs = runs[3*r], re = runs[3*r+1], rtl = runs[3*r+2] & 1;
+    if (rs < 0 || re > len || rs >= re) continue;  // untrusted: skip
+    int first = np;
+    int i = rs;
+    while (i < re) {
+      int style = position_style(lineStartPos, lineLen, i);
+      Bidi_Piece &q = p[np++];
+      q.start = i; q.style = style; q.rtl = rtl; q.x = q.w = 0;
+      if (lineStr[i] == '\t') {
+        q.tab = 1;
+        i++;
+      } else {
+        q.tab = 0;
+        while (i < re && lineStr[i] != '\t') {
+          int cs = position_style(lineStartPos, lineLen, i);
+          if ((cs & STYLE_LOOKUP_MASK) != (style & STYLE_LOOKUP_MASK)) break;
+          int cl = fl_utf8len1(lineStr[i]);
+          if (cl <= 0) cl = 1;
+          i += cl;
+        }
+        if (i > re) i = re;
+      }
+      q.end = i;
+    }
+    if (rtl) { // a right-to-left run: its pieces go right to left
+      for (int a = first, b = np - 1; a < b; a++, b--) {
+        Bidi_Piece t = p[a]; p[a] = p[b]; p[b] = t;
+      }
+    }
+  }
+  if (runs != stackRuns) free(runs);
+  // Widths, then x from the paragraph's start edge (tab stops count from it).
+  double tab = col_to_x(mBuffer->tab_distance());
+  double d = 0;
+  for (int k = 0; k < np; k++) {
+    Bidi_Piece &q = p[mParagraphRTL ? np - 1 - k : k];
+    if (q.tab) {
+      q.w = (tab > 0) ? ((int(d/tab)+1)*tab) - d : 0;
+    } else {
+      q.w = string_width(lineStr + q.start, q.end - q.start, q.style);
+    }
+    q.x = mParagraphRTL ? text_area.w - d - q.w : d;
+    d += q.w;
+  }
+  *pieces = p;
+  *total = d;
+  return np;
+}
+
+/* Width of the piece's logical text from its start up to byte upTo. */
+double Fl_Text_Display::bidi_piece_prefix(const char *lineStr, const Bidi_Piece &p, int upTo) const {
+  if (upTo <= p.start) return 0;
+  if (upTo >= p.end) return p.w;
+  if (p.tab) return p.w;
+  return string_width(lineStr + p.start, upTo - p.start, p.style);
+}
+
+/*
+ handle_vline() for a line laid out by bidi_layout(): DRAW_LINE,
+ GET_WIDTH (the line's width) and FIND_INDEX (rightClip: the x to find,
+ from zero when fromZero).
+ */
+int Fl_Text_Display::handle_vline_bidi(int mode, int lineStartPos, const char *lineStr,
+                                       int lineLen, const Bidi_Piece *pieces, int nPieces,
+                                       double total, int Y, int rightClip, int cursorPos,
+                                       int fromZero) const {
+  int len = lineLen;
+  if (len > 0 && lineStr[len-1] == '\n') len--;
+  double X0 = text_area.x - mHorizOffset;  // window x of "zero"
+
+  if (mode == GET_WIDTH)
+    return int(total);
+
+  if (mode == FIND_INDEX) {
+    double xz = rightClip - (fromZero ? 0 : X0);
+    if (nPieces == 0) return lineStartPos;
+    double minX = pieces[0].x, maxX = pieces[nPieces-1].x + pieces[nPieces-1].w;
+    if (xz < minX) return lineStartPos + (mParagraphRTL ? len : 0);
+    if (xz >= maxX) return lineStartPos + (mParagraphRTL ? 0 : len);
+    int k;
+    for (k = 0; k < nPieces - 1; k++)
+      if (xz < pieces[k].x + pieces[k].w) break;
+    const Bidi_Piece &p = pieces[k];
+    // distance from the piece's logical start edge
+    double ox = p.rtl ? (p.x + p.w - xz) : (xz - p.x);
+    if (p.tab) {
+      if (cursorPos) return lineStartPos + p.start + (ox > p.w/2 ? 1 : 0);
+      return lineStartPos + p.start;
+    }
+    int di = find_x(lineStr + p.start, p.end - p.start, p.style,
+                    cursorPos ? -int(ox) : int(ox));
+    return lineStartPos + p.start + di;
+  }
+
+  if (mode != DRAW_LINE) return 0;
+
+  // The bytes of a piece, behind a direction mark (LRM or RLM).
+  int bufSize = len + 4;
+  char *buf = (char*)malloc(bufSize);
+  if (!buf) return lineStartPos + lineLen;
+
+  for (int loop = 1; loop <= 2; loop++) {
+    int mask = (loop==1) ? BG_ONLY_MASK : TEXT_ONLY_MASK;
+    if (loop == 1) {
+      // the background past the line's end: the whole line, then the pieces
+      int style = position_style(lineStartPos, lineLen, lineLen);
+      draw_string(style|BG_ONLY_MASK, text_area.x, Y, text_area.x+text_area.w, lineStr, lineLen);
+    }
+    for (int k = 0; k < nPieces; k++) {
+      const Bidi_Piece &p = pieces[k];
+      int px = int(X0 + p.x), pxe = int(X0 + p.x + p.w);
+      if (p.tab) {
+        if (loop == 1)
+          draw_string(p.style|BG_ONLY_MASK, px, Y, pxe, 0, 0);
+        continue;
+      }
+      int n = p.end - p.start;
+      memcpy(buf, p.rtl ? "\xE2\x80\x8F" : "\xE2\x80\x8E", 3);
+      memcpy(buf + 3, lineStr + p.start, n);
+      // sub-ranges of one full style (selection, highlight)
+      int a = p.start;
+      int whole = 1;
+      while (a < p.end) {
+        int sstyle = position_style(lineStartPos, lineLen, a);
+        int b = a;
+        while (b < p.end && position_style(lineStartPos, lineLen, b) == sstyle) {
+          int cl = fl_utf8len1(lineStr[b]);
+          b += (cl <= 0) ? 1 : cl;
+        }
+        if (b > p.end) b = p.end;
+        if (a != p.start || b != p.end) whole = 0;
+        double wa = bidi_piece_prefix(lineStr, p, a), wb = bidi_piece_prefix(lineStr, p, b);
+        double xa = p.rtl ? p.x + p.w - wb : p.x + wa;
+        double xb = p.rtl ? p.x + p.w - wa : p.x + wb;
+        int sxa = int(X0 + xa), sxb = int(X0 + xb);
+        if (loop == 1) {
+          draw_string(sstyle|BG_ONLY_MASK, sxa, Y, sxb, 0, 0);
+        } else if (whole) {
+          draw_string(sstyle|mask, px, Y, pxe, buf, n + 3);
+        } else {
+          fl_push_clip(sxa, Y, sxb - sxa + 1, mMaxsize);
+          draw_string(sstyle|mask, px, Y, pxe, buf, n + 3);
+          fl_pop_clip();
+        }
+        a = b;
+      }
+    }
+  }
+  free(buf);
+  return lineStartPos + lineLen;
+}
+
+/*
+ The cursor's x, from zero, for buffer position pos in the visual line
+ that starts at lineStartPos (lineLen bytes), or INT_MIN when that line
+ is not laid out by the bidi path. The cursor sits at the leading edge of
+ the character at pos, or at the trailing edge of the one before it at
+ the line's end.
+ */
+int Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos) const {
+  if (!bidi_hook_ || lineStartPos < 0) return INT_MIN;
+  char *lineStr = mBuffer->text_range(lineStartPos, lineStartPos + lineLen);
+  if (!lineStr) return INT_MIN;
+  Bidi_Piece *p = NULL;
+  double total = 0;
+  int np = bidi_layout(lineStartPos, lineStr, lineLen, &p, &total);
+  if (np < 0) { free(lineStr); return INT_MIN; }
+  int off = pos - lineStartPos;
+  double x;
+  int k;
+  for (k = 0; k < np; k++)
+    if (p[k].start <= off && off < p[k].end) break;
+  if (k == np)
+    for (k = 0; k < np; k++)
+      if (p[k].start < off && off <= p[k].end) break;
+  if (k == np) {
+    // empty line, or past it: the paragraph's end edge
+    if (np == 0) x = mParagraphRTL ? text_area.w : 0;
+    else x = mParagraphRTL ? p[0].x : p[np-1].x + p[np-1].w;
+  } else {
+    double wp = bidi_piece_prefix(lineStr, p[k], off);
+    x = p[k].rtl ? p[k].x + p[k].w - wp : p[k].x + wp;
+  }
+  free(p);
+  free(lineStr);
+  return int(x);
+}
+
+/* The cursor's x from zero for Up/Down, through the bidi path when the
+ line takes it. */
+int Fl_Text_Display::cursor_x_from_zero(int lineStartPos, int pos) const {
+  int bx = bidi_x(lineStartPos, line_end(lineStartPos, true) - lineStartPos, pos);
+  if (bx != INT_MIN) return bx;
+  return handle_vline(GET_WIDTH, lineStartPos, pos-lineStartPos,
+                      0, 0, 0, 0, 0, INT_MAX);
 }
 
 
