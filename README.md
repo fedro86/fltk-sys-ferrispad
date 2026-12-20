@@ -27,10 +27,11 @@ from the published crate:
   Windows before it builds (`git apply`, whose failure on an already
   patched file it ignores), and the file is compiled only on Windows, so
   the built library is the same on every platform;
-- 13 `Makefile`s, `makesrcdist` and 9 git files (`.gitignore`,
-  `.gitattributes`, `.github/`, `.gitlab-ci.yml`) under
-  `fltk-sys/cfltk/fltk/` are missing. The build uses cmake, which reads
-  none of them.
+- the 13 `Makefile`s under `fltk-sys/cfltk/fltk/` are missing (the
+  top-level one and those in `cairo`, `documentation`, `examples`,
+  `fltk-options`, `fluid`, `jpeg`, `libdecor/build`, `png`, `src`,
+  `src/xutf8/utils`, `test` and `zlib`): the crate has 1656 files,
+  `dcb760a` 1643. The build uses cmake, which reads none of them.
 
 So `dcb760a` is not a byte-for-byte copy of the crate. A rebase onto a
 later `fltk-sys` should start from the unpacked `.crate` file, not from
