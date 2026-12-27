@@ -63,7 +63,7 @@ it works:
   [`unicode-bidi`](https://crates.io/crates/unicode-bidi) crate); no
   bidi library is added to the C++ side.
 - `paragraph_rtl()` sets a right-to-left paragraph.
-- A line with no byte that can start a right-to-left character, in a
+- A line with no character that can be right to left, in a
   paragraph that is not right-to-left, never calls the hook and is drawn
   by FLTK's unchanged code.
 - The callback's runs are checked before they are used: a line with bad
@@ -74,11 +74,11 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 13 files, +754 / −8 lines (licence notices included):
+The patch touches 13 files, +773 / −8 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +534, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +553, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +58 / −1 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +39 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |

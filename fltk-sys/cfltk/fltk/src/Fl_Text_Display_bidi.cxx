@@ -188,12 +188,34 @@ static void bidi_reorder(Fl_Text_Display::Bidi_Piece *p, int n) {
   }
 }
 
+/* Whether the byte at pos, one of 0xD6 or more, begins a character that can
+ make its line need the bidi layout: a right-to-left letter or mark, or one of
+ RLM, RLE, RLO and RLI. By the blocks that Unicode keeps for right-to-left
+ scripts, assigned or not: U+0590..U+08FF, U+FB1D..U+FDFF, U+FE70..U+FEFF,
+ U+10800..U+10FFF and U+1E800..U+1EFFF (a few neighbors get in too; the hook
+ says no to them). So Chinese, Japanese, Korean and emoji lines do not pay
+ for the hook. */
+static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
+  unsigned char c = buffer->byte_at(pos);
+  if (c < 0xE0) return true; // U+0580..U+07FF
+  if (c != 0xE0 && c != 0xE2 && c != 0xEF && c != 0xF0) return false;
+  if (length - pos < 3) return false; // a cut character
+  unsigned char d = buffer->byte_at(pos + 1), e = buffer->byte_at(pos + 2);
+  switch (c) {
+    case 0xE0: return d <= 0xA3;                         // U+0800..U+08FF
+    case 0xE2: return (d == 0x80 && (e == 0x8F || e == 0xAB || e == 0xAE)) ||
+                      (d == 0x81 && e == 0xA7);          // RLM, RLE, RLO, RLI
+    case 0xEF: return d >= 0xAC && d <= 0xBB;            // U+FB00..U+FEFF
+    default:   return d == 0x90 || d == 0x9E;            // U+10000, U+1E000
+  }
+}
+
 /*
  Finds the logical line around lineStartPos, the start of a visual line:
  the positions of its first byte and of its newline (or of the text's end).
  Returns false when FLTK's own path draws that line: there is no hook, the
  line is longer than BIDI_MAX_LINE, or its paragraph is not right to left
- and no byte in it can start a right-to-left character. It copies nothing
+ and no character in it can be right to left. It copies nothing
  and reads at most about BIDI_MAX_LINE bytes.
  */
 bool Fl_Text_Display::bidi_line_bounds(int lineStartPos, int *start, int *end) const {
@@ -203,16 +225,13 @@ bool Fl_Text_Display::bidi_line_bounds(int lineStartPos, int *start, int *end) c
     if (lineStartPos - s >= BIDI_MAX_LINE) return false;
     s--;
   }
-  // Every right-to-left letter, mark and control is U+0590 or higher, so its
-  // UTF-8 starts with 0xD6 or more. Latin, Greek and Cyrillic text never
-  // gets to the hook.
   bool candidate = mParagraphRTL != 0;
   int e = s;
   for (int length = mBuffer->length(); e < length; e++) {
     unsigned char c = mBuffer->byte_at(e);
     if (c == '\n') break;
     if (e - s >= BIDI_MAX_LINE) return false;
-    if (c >= 0xD6) candidate = true;
+    if (c >= 0xD6 && !candidate) candidate = bidi_may_be_rtl(mBuffer, e, length);
   }
   *start = s;
   *end = e;
