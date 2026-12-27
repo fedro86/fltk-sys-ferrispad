@@ -16,10 +16,10 @@
 //     https://www.fltk.org/bugs.php
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
-// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20:
-// the declarations of the bidi hook, the paragraph direction and the bidi
-// layout.
-// Each change is marked "fork, T0224" below. The changes are under the same
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
+// and 2026-12-27: the declarations of the bidi hook, the paragraph direction
+// and the bidi layout.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
 //
@@ -475,25 +475,36 @@ public:
   const char* linenumber_format() const;
 
   /**
-   Bidi hook (FerrisPad fork, T0224): computes a line's visual runs.
+   Bidi hook (FerrisPad fork): gives the bidi levels of a line.
 
-   Called with one visual line of UTF-8 \p text (\p len bytes, no newline)
-   and the paragraph mode: \p rtl nonzero for right to left; zero for the
-   default, where the application chooses each line's direction (FerrisPad:
-   from its first strong letter) and the line is laid out from the left. It
-   writes up to \p max_runs runs into \p runs, three ints each: the
-   run's first byte, the byte after its last, and its bidi embedding level
-   (odd: right to left), in visual order from left to right. It returns
-   the number of runs (call again with a larger array when that is more
-   than \p max_runs), 0 when the line needs no bidi layout (it reads left
-   to right, as FLTK draws it), or -1 when it cannot be laid out.
+   \p text is one logical line of UTF-8, \p len bytes without its line ending.
+   The bytes \p start to \p end of it are the visual line to lay out: all of
+   it, or one part of a wrapped line. \p rtl is nonzero in a right-to-left
+   paragraph; with zero the application chooses the line's direction, and the
+   line is laid out from the left.
+
+   The hook resolves the levels on the whole logical line, applies rule L1 to
+   the visual line, and writes the visual line's level runs into \p runs, in
+   logical order. A run is three ints: its first byte, the byte after its last
+   one (both offsets into \p text) and its level. The runs have to cover
+   \p start to \p end without a gap or an overlap; a line with other runs is
+   drawn as FLTK does. Reordering (rule L2) is done here.
+
+   Returns the number of runs (and writes none of them when that is more than
+   \p max_runs: it is then called again with enough room), 0 when the line
+   reads left to right as FLTK draws it, or -1 when it cannot be laid out.
    */
-  typedef int (*Bidi_Hook)(const char *text, int len, int rtl, int *runs, int max_runs);
+  typedef int (*Bidi_Hook)(const char *text, int len, int start, int end, int rtl,
+                           int *runs, int max_runs);
   static void bidi_hook(Bidi_Hook hook);
   static Bidi_Hook bidi_hook();
   void paragraph_rtl(int rtl);
-  /** Whether the paragraphs are laid out right to left (fork, T0224). */
+  /** Whether the paragraphs are laid out right to left (FerrisPad fork). */
   int paragraph_rtl() const { return mParagraphRTL; }
+
+  // One line's layout (FerrisPad fork): private to Fl_Text_Display_bidi.cxx.
+  struct Bidi_Piece;
+  struct Bidi_Line;
 
 protected:
   // Most (all?) of this stuff should only be called from resize() or
@@ -519,7 +530,8 @@ protected:
     FIND_INDEX,
     FIND_INDEX_FROM_ZERO,
     GET_WIDTH,
-    FIND_CURSOR_INDEX   // STR #2788
+    FIND_CURSOR_INDEX,  // STR #2788
+    GET_PREFIX_WIDTH    // FerrisPad fork: GET_WIDTH of a line's first part, on FLTK's own path
   };
 
   int handle_vline(int mode,
@@ -527,16 +539,17 @@ protected:
                    int topClip, int bottomClip,
                    int leftClip, int rightClip) const;
 
-  // Bidi layout of one visual line (fork, T0224): see Fl_Text_Display.cxx.
-  struct Bidi_Piece;
-  int bidi_layout(int lineStartPos, const char *lineStr, int lineLen,
-                  Bidi_Piece **pieces, double *total) const;
-  int handle_vline_bidi(int mode, int lineStartPos, const char *lineStr,
-                        int lineLen, const Bidi_Piece *pieces, int nPieces,
-                        double total, int Y, int rightClip, int cursorPos,
-                        int fromZero) const;
-  double bidi_piece_prefix(const char *lineStr, const Bidi_Piece &p, int upTo) const;
-  int bidi_x(int lineStartPos, int lineLen, int pos) const;
+  // Bidi layout (FerrisPad fork): see src/Fl_Text_Display_bidi.cxx.
+  bool bidi_line_bounds(int lineStartPos, int *start, int *end) const;
+  bool bidi_layout(int lineStartPos, int lineLen, Bidi_Line &line) const;
+  bool bidi_add_pieces(Bidi_Line &line, const int *runs, int n, int start) const;
+  void bidi_measure_pieces(Bidi_Line &line) const;
+  double bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int upTo) const;
+  double bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const;
+  int bidi_find(Bidi_Line &line, double x, bool cursor) const;
+  void bidi_draw(Bidi_Line &line, int Y) const;
+  bool bidi_handle_vline(int mode, int lineStartPos, int lineLen, int Y, int x, int *ret) const;
+  bool bidi_x(int lineStartPos, int lineLen, int pos, int *x) const;
   int cursor_x_from_zero(int lineStartPos, int pos) const;
 
   int handle_rmb(int readonly);
@@ -710,7 +723,7 @@ protected:
   Fl_Align    linenumber_align_;
   const char* linenumber_format_;
 
-  // Paragraph direction (fork, T0224): 0 left to right, 1 right to left.
+  // Paragraph direction (FerrisPad fork): 0 left to right, 1 right to left.
   int mParagraphRTL;
 };
 

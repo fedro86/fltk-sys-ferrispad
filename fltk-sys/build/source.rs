@@ -14,10 +14,15 @@ pub fn build(manifest_dir: &Path, target_triple: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed=cfltk/fltk.patch");
     println!("cargo:rerun-if-changed=cfltk/include");
     println!("cargo:rerun-if-changed=cfltk/src");
-    // fork, T0224: the patched FLTK sources
+    // FerrisPad fork: the changed FLTK sources
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display_bidi.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Editor.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/FL/Fl_Text_Display.H");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Graphics_Driver.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/FL/Fl_Graphics_Driver.H");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H");
     if target_triple.contains("darwin") {
         println!("cargo:rerun-if-env-changed=SDKROOT");
     }

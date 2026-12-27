@@ -13,6 +13,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
+// draw_on_baseline().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /* \file
     Declaration of class Fl_Cairo_Graphics_Driver.
@@ -43,6 +50,7 @@ class FL_EXPORT Fl_Cairo_Graphics_Driver : public Fl_Graphics_Driver {
 private:
   bool *needs_commit_tag_; // NULL or points to whether cairo surface was drawn to
   cairo_t *dummy_cairo_; // used to measure text width before showing a window
+  bool on_baseline_; // FerrisPad fork: set during draw_on_baseline()
   int linestyle_;
   int do_width_unscaled_(const char* str, int n);
 protected:
@@ -171,6 +179,7 @@ public:
   void draw(const char* s, int nBytes, float x, float y) FL_OVERRIDE;
   void draw(int angle, const char *str, int n, int x, int y) FL_OVERRIDE;
   void rtl_draw(const char* str, int n, int x, int y) FL_OVERRIDE;
+  void draw_on_baseline(const char *str, int n, int x, int y) FL_OVERRIDE; // FerrisPad fork
   int height() FL_OVERRIDE;
   int descent() FL_OVERRIDE;
   double width(const char *str, int n) FL_OVERRIDE;

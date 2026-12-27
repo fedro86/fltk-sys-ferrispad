@@ -13,6 +13,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
+// draw_on_baseline().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /* \file
     Implementation of class Fl_Cairo_Graphics_Driver .
@@ -105,6 +112,7 @@ static void draw_image_cb(void *data, int x, int y, int w, uchar *buf) {
 
 
 Fl_Cairo_Graphics_Driver::Fl_Cairo_Graphics_Driver() : Fl_Graphics_Driver() {
+  on_baseline_ = false; // FerrisPad fork
   cairo_ = NULL;
   pango_layout_ = NULL;
   pango_context_ = NULL;
@@ -1369,6 +1377,8 @@ void Fl_Cairo_Graphics_Driver::draw(const char* str, int n, float x, float y) {
   cairo_translate(cairo_, x - 0.5, y - (fd->line_height - fd->descent) / float(PANGO_SCALE) - 0.5);
   str = clean_utf8(str, n);
   pango_layout_set_text(pango_layout_, str, n);
+  if (on_baseline_) // FerrisPad fork
+    cairo_translate(cairo_, 0, (fd->ascent - pango_layout_get_baseline(pango_layout_)) / double(PANGO_SCALE));
   pango_cairo_show_layout(cairo_, pango_layout_); // 1.1O
   cairo_restore(cairo_);
   surface_needs_commit();
@@ -1388,6 +1398,18 @@ void Fl_Cairo_Graphics_Driver::draw(int rotation, const char *str, int n, int x,
 void Fl_Cairo_Graphics_Driver::rtl_draw(const char* str, int n, int x, int y) {
   int w = (int)width(str, n);
   draw(str, n, x - w, y);
+}
+
+
+/* FerrisPad fork: draw() puts the top of the text at the current font's
+ ascent above y. Pango's baseline is lower than y when a fallback font has a
+ larger ascent, and higher when all the text is in a font with a smaller one.
+ With on_baseline_ set, draw() moves the text by that difference, which is 0
+ for text in the current font. */
+void Fl_Cairo_Graphics_Driver::draw_on_baseline(const char *str, int n, int x, int y) {
+  on_baseline_ = true;
+  draw(str, n, x, y);
+  on_baseline_ = false;
 }
 
 

@@ -16,8 +16,9 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20:
-// the Left and Right keys swapped in a right-to-left paragraph.
-// Each change is marked "fork, T0224" below. The changes are under the same
+// the Left and Right keys swapped in a right-to-left paragraph; on 2026-12-27,
+// comments only.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
 //
@@ -667,7 +668,7 @@ int Fl_Text_Editor::handle_key() {
 
   int key = Fl::event_key(), state = Fl::event_state(), c = Fl::event_text()[0];
   state &= FL_SHIFT|FL_CTRL|FL_ALT|FL_META; // only care about these states
-  // fork, T0224: in a right-to-left paragraph, Left moves on in reading
+  // FerrisPad fork: in a right-to-left paragraph, Left moves on in reading
   // order (logically forward) and Right moves back
   if (paragraph_rtl() && (key == FL_Left || key == FL_Right))
     key = (key == FL_Left) ? FL_Right : FL_Left;

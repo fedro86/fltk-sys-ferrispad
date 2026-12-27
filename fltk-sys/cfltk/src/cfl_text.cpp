@@ -997,9 +997,9 @@ void Fl_delete_stable(void *stable) {
     delete[] (Fl_Text_Display::Style_Table_Entry *)stable;
 }
 
-// Bidi layout (FerrisPad fork, T0224): see Fl_Text_Display::bidi_hook().
+// Bidi layout (FerrisPad fork): see Fl_Text_Display::bidi_hook().
 void Fl_Text_Display_set_bidi_hook(
-    int (*hook)(const char *, int, int, int *, int)
+    int (*hook)(const char *, int, int, int, int, int *, int)
 ) {
     LOCK(Fl_Text_Display::bidi_hook(hook));
 }

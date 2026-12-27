@@ -13,6 +13,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
+// draw_on_baseline().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /** \file Fl_Graphics_Driver.cxx
 \brief Implementation of class Fl_Graphics_Driver.
@@ -690,6 +697,12 @@ void Fl_Graphics_Driver::draw(int angle, const char *str, int nChars, int x, int
 
 /** see fl_rtl_draw(const char *str, int n, int x, int y) */
 void Fl_Graphics_Driver::rtl_draw(const char *str, int nChars, int x, int y) {
+  draw(str, nChars, x, y);
+}
+
+/** Draws like draw(), with every letter on the baseline \p y, also those of a
+ fallback font taller or shorter than the current one (FerrisPad fork). */
+void Fl_Graphics_Driver::draw_on_baseline(const char *str, int nChars, int x, int y) {
   draw(str, nChars, x, y);
 }
 

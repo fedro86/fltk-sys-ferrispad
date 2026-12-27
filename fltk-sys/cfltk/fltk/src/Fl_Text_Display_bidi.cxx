@@ -1,0 +1,534 @@
+//
+// Bidi layout of Fl_Text_Display's lines, for FerrisPad's fork of fltk-sys.
+//
+// *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
+// Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
+// from code first written in Fl_Text_Display.cxx on 2026-12-20. It is under
+// the same license as FLTK, see the file "COPYING". Source of the changed
+// library: https://github.com/fedro86/fltk-sys-ferrispad
+//
+// Fl_Text_Display.cxx includes this file at its end (it uses that file's
+// masks), so no build file lists it.
+//
+// How it works
+// ------------
+// FLTK draws, measures and hit-tests a line in buffer order. That is wrong
+// for a line with right-to-left text, so such a line, and every line of a
+// right-to-left paragraph, is laid out here instead. All other lines stay
+// on FLTK's own, unchanged path.
+//
+//  1. bidi_line_bounds() finds the logical line (up to its newline, not the
+//     wrapped part on screen) and decides whether it needs this layout.
+//  2. The application's hook resolves the Unicode bidi levels of the logical
+//     line, and returns those of the visual line as runs in logical order.
+//     bidi_check_runs() trusts nothing in them: a line with bad runs is
+//     drawn by FLTK's own path.
+//  3. bidi_layout() cuts the runs into pieces (one font and color, and tabs
+//     and the spaces at a run's edges on their own), measures them, puts
+//     them in visual order (rule L2) and gives each its x.
+//  4. bidi_handle_vline() draws the pieces, or finds the byte at an x;
+//     bidi_x() gives the cursor's x.
+//
+// A Bidi_Line holds everything one layout knows, so that a cache can keep it.
+//
+// Each piece is drawn by one fl_draw() call inside an override (LRO or RLO
+// ... PDF): a piece has one resolved level, so the override shows exactly
+// the order the bidi algorithm gave, whatever the platform's own bidi would
+// make of the piece alone. A selection inside a piece does not cut it: the
+// piece is drawn whole, clipped to each part (as FLTK does for STR #2531),
+// so Arabic letters keep joining across the selection's edge.
+//
+// x coordinates in a layout are "from zero": from the text area's left edge,
+// before horizontal scrolling. A left-to-right paragraph starts at 0, a
+// right-to-left one at text_area.w and goes to the left.
+//
+
+/* A logical line longer than this many bytes keeps FLTK's own drawing: each
+ draw, click and cursor move resolves the whole line again. Temporary, until
+ the layout is cached. */
+#define BIDI_MAX_LINE 4096
+
+/* Text looked at on one side of a space to know the space's width, in bytes. */
+#define BIDI_SPACE_CONTEXT 16
+
+/* The highest bidi level there is (UAX #9, BD2: max_depth + 1). */
+#define BIDI_MAX_LEVEL 126
+
+enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB };
+
+struct Fl_Text_Display::Bidi_Piece {
+  int start, end;   // bytes of the visual line, in logical order
+  int kind;         // BIDI_TEXT, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
+  int style;        // style of the first character (for the font and color)
+  int level;        // bidi level; odd: right to left
+  double x, w;      // from zero
+  int rtl() const { return level & 1; }
+};
+
+/* The layout of one visual line. Its pieces are in visual order, from left
+ to right. */
+struct Fl_Text_Display::Bidi_Line {
+  char *text;           // the logical line, without its line ending
+  char *buf;            // room for the longest piece as drawn, or as measured
+  const char *str;      // the visual line, inside text
+  int len;              // its length in bytes, without a line ending
+  int startPos;         // its position in the buffer
+  int vlineLen;         // its length as FLTK counts it (for position_style())
+  Bidi_Piece *pieces;
+  int nPieces, room;
+  double width;
+
+  Bidi_Line() : text(NULL), buf(NULL), str(NULL), len(0), startPos(0),
+    vlineLen(0), pieces(NULL), nPieces(0), room(0), width(0) {}
+  ~Bidi_Line() { free(pieces); free(buf); free(text); }
+
+  // Appends a piece; returns false when memory runs out.
+  bool add(int start, int end, int kind, int style, int level) {
+    if (start >= end) return true;
+    if (nPieces == room) {
+      int newRoom = room ? 2 * room : 16;
+      Bidi_Piece *p = (Bidi_Piece*)realloc(pieces, sizeof(Bidi_Piece) * newRoom);
+      if (!p) return false;
+      pieces = p;
+      room = newRoom;
+    }
+    Bidi_Piece &p = pieces[nPieces++];
+    p.start = start; p.end = end; p.kind = kind; p.style = style; p.level = level;
+    p.x = p.w = 0;
+    return true;
+  }
+
+private:
+  Bidi_Line(const Bidi_Line&);
+  Bidi_Line &operator=(const Bidi_Line&);
+};
+
+static Fl_Text_Display::Bidi_Hook bidi_hook_ = NULL;
+
+/** Sets the bidi hook, for every text display. NULL turns the layout off. */
+void Fl_Text_Display::bidi_hook(Bidi_Hook hook) { bidi_hook_ = hook; }
+
+/** Returns the bidi hook, or NULL. */
+Fl_Text_Display::Bidi_Hook Fl_Text_Display::bidi_hook() { return bidi_hook_; }
+
+/** Lays the paragraphs out from the right, right to left (nonzero), or from
+ the left, each line in the direction the bidi hook gives it (0). */
+void Fl_Text_Display::paragraph_rtl(int rtl) {
+  rtl = rtl ? 1 : 0;
+  if (rtl == mParagraphRTL) return;
+  mParagraphRTL = rtl;
+  mCursorPreferredXPos = -1;
+  display_needs_recalc();
+  redraw();
+}
+
+static bool bidi_is_continuation(char c) { return (c & 0xC0) == 0x80; }
+
+/* Whether a character begins at this byte that is never a later part of an
+ emoji sequence. Those begin with 0xE2 (the joiner, the keycap, some signs),
+ 0xEF (variation selectors) or 0xF0 and higher. */
+static bool bidi_starts_character(char c) {
+  unsigned char b = c;
+  return !bidi_is_continuation(c) && b < 0xEF && b != 0xE2;
+}
+
+/* An explicit bidi control: U+202A..U+202E or U+2066..U+2069. */
+static bool bidi_is_control(const char *s, const char *end) {
+  if (end - s < 3 || s[0] != '\xE2') return false;
+  unsigned char b = s[1], c = s[2];
+  return (b == 0x80 && c >= 0xAA && c <= 0xAE) || (b == 0x81 && c >= 0xA6 && c <= 0xA9);
+}
+
+/* Copies n bytes of s to d without the explicit bidi controls, and returns
+ the bytes written. The controls have done their work in the levels, and one
+ of them would end or change the override around a piece. */
+static int bidi_copy(char *d, const char *s, int n) {
+  const char *end = s + n;
+  int out = 0;
+  while (s < end) {
+    if (bidi_is_control(s, end)) s += 3;
+    else d[out++] = *s++;
+  }
+  return out;
+}
+
+/* Whether the hook's runs (three ints each: first byte, byte after the last,
+ level) cover the bytes start..end of text in order, with no gap and no
+ overlap, each at a character's first byte and with a level that exists. */
+static bool bidi_check_runs(const int *runs, int n, const char *text, int start, int end) {
+  int next = start;
+  for (int i = 0; i < n; i++) {
+    const int *r = runs + 3*i;
+    if (r[0] != next || r[1] <= r[0] || r[1] > end) return false;
+    if (r[2] < 0 || r[2] > BIDI_MAX_LEVEL) return false;
+    if (bidi_is_continuation(text[r[0]])) return false;
+    next = r[1];
+  }
+  return next == end;
+}
+
+/* Rule L2: from logical to visual order. From the highest level to the lowest
+ odd one, turns around every sequence of pieces at that level or higher. */
+static void bidi_reorder(Fl_Text_Display::Bidi_Piece *p, int n) {
+  int highest = 0, lowestOdd = BIDI_MAX_LEVEL + 1;
+  for (int i = 0; i < n; i++) {
+    if (p[i].level > highest) highest = p[i].level;
+    if (p[i].rtl() && p[i].level < lowestOdd) lowestOdd = p[i].level;
+  }
+  for (int level = highest; level >= lowestOdd; level--) {
+    for (int i = 0; i < n; i++) {
+      if (p[i].level < level) continue;
+      int j = i;
+      while (j + 1 < n && p[j+1].level >= level) j++;
+      for (int a = i, b = j; a < b; a++, b--) {
+        Fl_Text_Display::Bidi_Piece t = p[a]; p[a] = p[b]; p[b] = t;
+      }
+      i = j;
+    }
+  }
+}
+
+/*
+ Finds the logical line around lineStartPos, the start of a visual line:
+ the positions of its first byte and of its newline (or of the text's end).
+ Returns false when FLTK's own path draws that line: there is no hook, the
+ line is longer than BIDI_MAX_LINE, or its paragraph is not right to left
+ and no byte in it can start a right-to-left character. It copies nothing
+ and reads at most about BIDI_MAX_LINE bytes.
+ */
+bool Fl_Text_Display::bidi_line_bounds(int lineStartPos, int *start, int *end) const {
+  if (!bidi_hook_ || !mBuffer || lineStartPos < 0) return false;
+  int s = lineStartPos;
+  while (s > 0 && mBuffer->byte_at(s - 1) != '\n') {
+    if (lineStartPos - s >= BIDI_MAX_LINE) return false;
+    s--;
+  }
+  // Every right-to-left letter, mark and control is U+0590 or higher, so its
+  // UTF-8 starts with 0xD6 or more. Latin, Greek and Cyrillic text never
+  // gets to the hook.
+  bool candidate = mParagraphRTL != 0;
+  int e = s;
+  for (int length = mBuffer->length(); e < length; e++) {
+    unsigned char c = mBuffer->byte_at(e);
+    if (c == '\n') break;
+    if (e - s >= BIDI_MAX_LINE) return false;
+    if (c >= 0xD6) candidate = true;
+  }
+  *start = s;
+  *end = e;
+  return candidate;
+}
+
+/*
+ Lays out the visual line of lineLen bytes at lineStartPos. Returns false when
+ FLTK's own path draws it: see bidi_line_bounds(), or the hook says that the
+ line reads left to right (0 runs) or cannot be laid out, or its runs are bad.
+ */
+bool Fl_Text_Display::bidi_layout(int lineStartPos, int lineLen, Bidi_Line &line) const {
+  int logStart, logEnd;
+  if (!bidi_line_bounds(lineStartPos, &logStart, &logEnd)) return false;
+  line.text = mBuffer->text_range(logStart, logEnd);
+  if (!line.text) return false;
+  int textLen = logEnd - logStart;
+  // A CRLF file's CR ends the line: nothing to draw, and a separate
+  // paragraph to the bidi algorithm.
+  if (textLen > 0 && line.text[textLen-1] == '\r') textLen--;
+  int start = min(lineStartPos - logStart, textLen);
+  int end = min(start + max(lineLen, 0), textLen);
+  line.str = line.text + start;
+  line.len = end - start;
+  line.startPos = lineStartPos;
+  line.vlineLen = lineLen;
+
+  if (line.len == 0) return mParagraphRTL != 0; // no pieces, only a cursor
+
+  int fewRuns[3*32];
+  int *runs = fewRuns;
+  int n = bidi_hook_(line.text, textLen, start, end, mParagraphRTL, runs, 32);
+  if (n <= 0 || n > line.len) return false;
+  if (n > 32) {
+    runs = (int*)malloc(sizeof(int) * 3 * n);
+    if (!runs) return false;
+    if (bidi_hook_(line.text, textLen, start, end, mParagraphRTL, runs, n) != n) {
+      free(runs);
+      return false;
+    }
+  }
+  bool ok = bidi_check_runs(runs, n, line.text, start, end);
+  if (ok) {
+    // bidi_override() adds up to three characters of 3 bytes
+    line.buf = (char*)malloc(line.len + 9);
+    ok = line.buf && bidi_add_pieces(line, runs, n, start);
+  }
+  if (runs != fewRuns) free(runs);
+  if (!ok) return false;
+
+  bidi_measure_pieces(line);
+  bidi_reorder(line.pieces, line.nPieces);
+  // x, from the paragraph's start edge: tab stops count from there
+  double tab = col_to_x(mBuffer->tab_distance());
+  double d = 0;
+  for (int k = 0; k < line.nPieces; k++) {
+    Bidi_Piece &p = line.pieces[mParagraphRTL ? line.nPieces - 1 - k : k];
+    if (p.kind == BIDI_TAB && tab > 0) p.w = (int(d/tab) + 1) * tab - d;
+    p.x = mParagraphRTL ? text_area.w - d - p.w : d;
+    d += p.w;
+  }
+  line.width = d;
+  return true;
+}
+
+/* Cuts the checked runs (offsets into the logical line, where the visual line
+ begins at byte start) into pieces, in logical order. */
+bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, int start) const {
+  const char *s = line.str;
+  for (int r = 0; r < n; r++) {
+    int i = runs[3*r] - start, runEnd = runs[3*r+1] - start, level = runs[3*r+2];
+    while (i < runEnd) {
+      int style = position_style(line.startPos, line.vlineLen, i);
+      if (s[i] == '\t') {
+        if (!line.add(i, i + 1, BIDI_TAB, style, level)) return false;
+        i++;
+        continue;
+      }
+      int e = i;
+      do {
+        do e++; while (e < runEnd && bidi_is_continuation(s[e]));
+      } while (e < runEnd && s[e] != '\t' &&
+               !((position_style(line.startPos, line.vlineLen, e) ^ style) & STYLE_LOOKUP_MASK));
+      int a = i, b = e; // the text between the spaces at its two ends
+      while (a < e && s[a] == ' ') a++;
+      while (b > a && s[b-1] == ' ') b--;
+      if (!line.add(i, a, BIDI_SPACES, style, level) ||
+          !line.add(a, b, BIDI_TEXT, style, level) ||
+          !line.add(b, e, BIDI_SPACES, style, level))
+        return false;
+      i = e;
+    }
+  }
+  return true;
+}
+
+/*
+ The widths of the pieces, still in logical order (tabs excepted).
+
+ The width of a space depends on the text around it: in one layout of the
+ whole line it can take the font of either neighbor, an Arabic font for
+ example. Alone it would always get the main font's width. So it is what the
+ text around it gets wider by when the spaces are there.
+ */
+void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
+  const char *s = line.str;
+  int from = 0, to = 0; // the text of one font, without tabs, around piece k
+  for (int k = 0; k < line.nPieces; k++) {
+    Bidi_Piece &p = line.pieces[k];
+    if (p.kind == BIDI_TAB) continue; // depends on its x
+    if (p.start >= to) {
+      from = p.start;
+      for (int j = k; j < line.nPieces; j++) {
+        const Bidi_Piece &q = line.pieces[j];
+        if (q.kind == BIDI_TAB || ((q.style ^ p.style) & STYLE_LOOKUP_MASK)) break;
+        to = q.end;
+      }
+    }
+    if (p.kind == BIDI_TEXT) {
+      p.w = bidi_text_width(line, p, p.end);
+      continue;
+    }
+    int a = max(from, p.start - BIDI_SPACE_CONTEXT);
+    while (a < p.start && bidi_is_continuation(s[a])) a++;
+    int b = min(to, p.end + BIDI_SPACE_CONTEXT);
+    while (b < to && bidi_is_continuation(s[b])) b++;
+    int n = bidi_copy(line.buf, s + a, b - a);
+    p.w = string_width(line.buf, n, p.style);
+    // the same without the spaces; a non-joiner keeps the two sides apart
+    n = bidi_copy(line.buf, s + a, p.start - a);
+    memcpy(line.buf + n, "\xE2\x80\x8C", 3); // ZWNJ
+    n += 3;
+    n += bidi_copy(line.buf + n, s + p.end, b - p.end);
+    p.w -= string_width(line.buf, n, p.style);
+    if (p.w < 0) p.w = 0;
+  }
+}
+
+/* Whether the character at s joins the letter before it: a letter of Arabic,
+ Syriac or N'Ko, not a digit, a sign or the hamza. */
+static bool bidi_joins(const char *s, const char *end) {
+  int len;
+  unsigned c = fl_utf8decode(s, end, &len);
+  return c == 0x0620 || (c >= 0x0622 && c <= 0x064A) || (c >= 0x066E && c <= 0x06D3) ||
+         c == 0x06D5 || (c >= 0x06EE && c <= 0x06EF) || (c >= 0x06FA && c <= 0x06FF) ||
+         (c >= 0x0710 && c <= 0x07EA && !(c >= 0x07A6 && c <= 0x07C9)) ||
+         (c >= 0x08A0 && c <= 0x08C9);
+}
+
+/* Writes the bytes of a text piece up to byte upTo into line.buf as they are
+ drawn, inside an override, and returns their number. Where that cuts a word
+ of joined letters, a joiner keeps the last one in the form it has in the
+ whole word: its final form can be much wider. */
+static int bidi_override(Fl_Text_Display::Bidi_Line &line, const Fl_Text_Display::Bidi_Piece &p, int upTo) {
+  memcpy(line.buf, p.rtl() ? "\xE2\x80\xAE" : "\xE2\x80\xAD", 3); // RLO, LRO
+  int n = 3 + bidi_copy(line.buf + 3, line.str + p.start, upTo - p.start);
+  if (n == 3) return 0;
+  if (upTo < p.end && bidi_joins(line.str + upTo, line.str + p.end)) {
+    memcpy(line.buf + n, "\xE2\x80\x8D", 3); // ZWJ
+    n += 3;
+  }
+  memcpy(line.buf + n, "\xE2\x80\xAC", 3);   // PDF
+  return n + 3;
+}
+
+/* The width of a text piece's first bytes, up to byte upTo, as drawn. */
+double Fl_Text_Display::bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
+  int n = bidi_override(line, p, upTo);
+  return n ? string_width(line.buf, n, p.style) : 0;
+}
+
+/* The distance from a piece's logical start (its right edge when it reads
+ right to left) to byte upTo. */
+double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
+  if (upTo <= p.start) return 0;
+  if (upTo >= p.end) return p.w;
+  if (p.kind == BIDI_TEXT) {
+    double w = bidi_text_width(line, p, upTo);
+    return w < p.w ? w : p.w;
+  }
+  return p.w * (upTo - p.start) / (p.end - p.start);
+}
+
+/* The byte of the visual line at x (from zero): the character there, or, for
+ a cursor, the nearest place between two characters. */
+int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
+  if (line.nPieces == 0) return 0;
+  // Outside the line: its nearest edge.
+  const Bidi_Piece &first = line.pieces[0], &last = line.pieces[line.nPieces-1];
+  if (x < first.x) return first.rtl() ? first.end : first.start;
+  if (x >= last.x + last.w) return last.rtl() ? last.start : last.end;
+  int k = 0;
+  while (k < line.nPieces - 1 && x >= line.pieces[k].x + line.pieces[k].w) k++;
+  const Bidi_Piece &p = line.pieces[k];
+  double d = p.rtl() ? p.x + p.w - x : x - p.x; // from its logical start
+  // Halve the piece down to a few characters, then go through them. Each step
+  // measures the text from the piece's start, so there must not be many.
+  int from = p.start;
+  if (p.kind == BIDI_TEXT) {
+    for (int to = p.end; to - from > 32; ) {
+      int mid = (from + to) / 2;
+      while (mid > from && !bidi_starts_character(line.str[mid])) mid--;
+      if (mid == from) break;
+      if (bidi_advance(line, p, mid) <= d) from = mid;
+      else to = mid;
+    }
+  }
+  double before = bidi_advance(line, p, from);
+  for (int i = from; i < p.end; ) {
+    int next = i + 1;
+    if (p.kind == BIDI_TEXT)
+      next = (int)(fl_utf8_next_composed_char(line.str + i, line.str + p.end) - line.str);
+    if (next <= i || next > p.end) next = p.end;
+    double after = bidi_advance(line, p, next);
+    if (after > d) return (cursor && after - d < d - before) ? next : i;
+    before = after;
+    i = next;
+  }
+  return p.end;
+}
+
+void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
+  double zero = text_area.x - mHorizOffset;
+  // The background of the whole line, then of each piece, then the text, so
+  // that text over a piece's edge is not cut.
+  int style = position_style(line.startPos, line.vlineLen, line.vlineLen);
+  draw_string(style|BG_ONLY_MASK, text_area.x, Y, text_area.x + text_area.w, NULL, 0);
+  for (int pass = BG_ONLY_MASK; pass; pass = (pass == BG_ONLY_MASK) ? TEXT_ONLY_MASK : 0) {
+    for (int k = 0; k < line.nPieces; k++) {
+      const Bidi_Piece &p = line.pieces[k];
+      int left = int(zero + p.x), right = int(zero + p.x + p.w);
+      if (pass == TEXT_ONLY_MASK && p.kind == BIDI_TAB) continue;
+      // each part of one full style: selection and highlight included
+      for (int a = p.start, b; a < p.end; a = b) {
+        style = position_style(line.startPos, line.vlineLen, a);
+        b = a;
+        do {
+          do b++; while (b < p.end && bidi_is_continuation(line.str[b]));
+        } while (b < p.end && position_style(line.startPos, line.vlineLen, b) == style);
+        double da = bidi_advance(line, p, a), db = bidi_advance(line, p, b);
+        int xa = int(zero + (p.rtl() ? p.x + p.w - db : p.x + da));
+        int xb = int(zero + (p.rtl() ? p.x + p.w - da : p.x + db));
+        if (pass == BG_ONLY_MASK) {
+          draw_string(style|pass, xa, Y, xb, NULL, 0);
+          continue;
+        }
+        const char *s = line.str + p.start;
+        int n = p.end - p.start;
+        if (p.kind == BIDI_TEXT) {
+          n = bidi_override(line, p, p.end);
+          s = line.buf;
+        }
+        if (n == 0) continue;
+        bool part = (a != p.start || b != p.end);
+        if (part) fl_push_clip(xa, Y, xb - xa + 1, mMaxsize);
+        draw_string(style|pass|ON_BASELINE_MASK, left, Y, right, s, n);
+        if (part) fl_pop_clip();
+      }
+    }
+  }
+}
+
+/* handle_vline() for a line that is laid out here, or false for a line on
+ FLTK's own path. x is what handle_vline() gets as rightClip. */
+bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
+                                        int Y, int x, int *ret) const {
+  Bidi_Line line;
+  if (!bidi_layout(lineStartPos, lineLen, line)) return false;
+  switch (mode) {
+    case DRAW_LINE:
+      bidi_draw(line, Y);
+      *ret = lineStartPos + lineLen;
+      break;
+    case GET_WIDTH:
+      *ret = int(line.width);
+      break;
+    case FIND_INDEX_FROM_ZERO:
+      *ret = lineStartPos + bidi_find(line, x, false);
+      break;
+    default: // FIND_INDEX, FIND_CURSOR_INDEX
+      *ret = lineStartPos + bidi_find(line, x - text_area.x + mHorizOffset,
+                                      mode == FIND_CURSOR_INDEX);
+  }
+  return true;
+}
+
+/*
+ The cursor's x, from zero, at buffer position pos in the visual line of
+ lineLen bytes at lineStartPos. Returns false when FLTK's own path draws that
+ line. The cursor sits at the leading edge of the character at pos, or, at
+ the line's end, at the trailing edge of its last character.
+ */
+bool Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos, int *x) const {
+  Bidi_Line line;
+  if (!bidi_layout(lineStartPos, lineLen, line)) return false;
+  int off = min(max(pos - lineStartPos, 0), line.len);
+  double d = mParagraphRTL ? text_area.w : 0; // an empty line: its start edge
+  for (int k = 0; k < line.nPieces; k++) {
+    const Bidi_Piece &p = line.pieces[k];
+    if (p.start <= off && (off < p.end || (off == p.end && off == line.len))) {
+      double a = bidi_advance(line, p, off);
+      d = p.rtl() ? p.x + p.w - a : p.x + a;
+      break;
+    }
+  }
+  *x = int(d);
+  return true;
+}
+
+/* The cursor's x, from zero, for Up and Down. */
+int Fl_Text_Display::cursor_x_from_zero(int lineStartPos, int pos) const {
+  int x, start, end;
+  // line_end() can scan a very long line: only for a line laid out here
+  if (bidi_line_bounds(lineStartPos, &start, &end) &&
+      bidi_x(lineStartPos, line_end(lineStartPos, true) - lineStartPos, pos, &x))
+    return x;
+  return handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos - lineStartPos,
+                      0, 0, 0, 0, 0, INT_MAX);
+}

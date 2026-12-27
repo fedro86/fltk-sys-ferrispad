@@ -14,6 +14,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
+// draw_on_baseline().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /**
  \cond DriverDev
@@ -342,6 +349,7 @@ public:
   virtual void draw(const char *str, int nChars, float x, float y);
   virtual void draw(int angle, const char *str, int nChars, int x, int y);
   virtual void rtl_draw(const char *str, int nChars, int x, int y);
+  virtual void draw_on_baseline(const char *str, int nChars, int x, int y); // FerrisPad fork
   virtual int has_feature(driver_feature feature);
   virtual void font(Fl_Font face, Fl_Fontsize fsize);
   virtual Fl_Font font();

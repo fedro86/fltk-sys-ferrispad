@@ -2785,11 +2785,13 @@ extern "C" {
     pub fn Fl_delete_stable(arg1: *mut ::core::ffi::c_void);
 }
 
-// Bidi layout (FerrisPad fork, T0224): see Fl_Text_Display::bidi_hook().
+// Bidi layout (FerrisPad fork): see Fl_Text_Display::bidi_hook().
 pub type Fl_Text_Bidi_Hook = ::core::option::Option<
     unsafe extern "C" fn(
         text: *const ::core::ffi::c_char,
         len: ::core::ffi::c_int,
+        start: ::core::ffi::c_int,
+        end: ::core::ffi::c_int,
         rtl: ::core::ffi::c_int,
         runs: *mut ::core::ffi::c_int,
         max_runs: ::core::ffi::c_int,
