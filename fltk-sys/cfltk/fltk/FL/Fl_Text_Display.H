@@ -490,6 +490,9 @@ public:
    \p start to \p end without a gap or an overlap; a line with other runs is
    drawn as FLTK does. Reordering (rule L2) is done here.
 
+   The layouts are cached, so the runs may depend on the arguments only. A
+   hook that would now answer differently has to be set again.
+
    Returns the number of runs (and writes none of them when that is more than
    \p max_runs: it is then called again with enough room), 0 when the line
    reads left to right as FLTK draws it, or -1 when it cannot be laid out.
@@ -541,7 +544,9 @@ protected:
 
   // Bidi layout (FerrisPad fork): see src/Fl_Text_Display_bidi.cxx.
   bool bidi_line_bounds(int lineStartPos, int *start, int *end) const;
-  bool bidi_layout(int lineStartPos, int lineLen, Bidi_Line &line) const;
+  Bidi_Line *bidi_layout(int lineStartPos, int lineLen) const;
+  bool bidi_is_current(const Bidi_Line &line, int logStart, int lineStartPos, int lineLen) const;
+  bool bidi_new_line(Bidi_Line &line) const;
   bool bidi_add_pieces(Bidi_Line &line, const int *runs, int n, int start) const;
   void bidi_measure_pieces(Bidi_Line &line) const;
   double bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int from, int upTo,

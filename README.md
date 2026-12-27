@@ -68,18 +68,22 @@ it works:
   by FLTK's unchanged code.
 - The callback's runs are checked before they are used: a line with bad
   runs is drawn by FLTK's unchanged code. So is a line longer than
-  `BIDI_MAX_LINE` (4096 bytes), until the layout is cached.
+  `BIDI_MAX_LINE` (16384 bytes), or one that changes direction or style too
+  often (`BIDI_MAX_PIECES`), since each piece costs time.
+- The last layouts are cached, at most 256 lines and 4 MB. A cached layout
+  is used only when the line's text, styles, fonts and width are the same as
+  when it was made, so it cannot be out of date.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 13 files, +907 / −8 lines (licence notices included):
+The patch touches 13 files, +1062 / −8 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +686, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +59 / −1 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +836, new |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +64 / −1 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +39 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
