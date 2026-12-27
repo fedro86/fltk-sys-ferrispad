@@ -15,6 +15,14 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20:
+// the declarations of the bidi hook, the paragraph direction and the bidi
+// layout.
+// Each change is marked "fork, T0224" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /* \file
  Fl_Text_Display widget . */

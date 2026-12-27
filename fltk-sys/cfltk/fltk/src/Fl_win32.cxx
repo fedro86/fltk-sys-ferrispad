@@ -13,6 +13,15 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by fltk-rs's own patch, cfltk/fltk.patch of the fltk-sys 1.5.24
+// crate, applied here by FerrisPad (https://github.com/fedro86/ferrispad) on
+// 2026-12-20: the Windows cleanup at exit is commented out, and FL_ENTER is
+// sent to the top-level window on the first WM_MOUSEMOVE after the pointer
+// left it. The changes are under the same license as FLTK, see the file
+// "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 // Note: this file contains platform specific code and will therefore
 // not be processed by doxygen (see Doxyfile.in).

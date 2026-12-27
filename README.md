@@ -6,13 +6,19 @@ with their bundled FLTK 1.4.5 (through cfltk).
 
 It is not a general-purpose fork. It exists so that
 [FerrisPad](https://github.com/fedro86/ferrispad) can draw and edit
-right-to-left paragraphs in FLTK's text display while the work is
-evaluated. FerrisPad uses it from its `Cargo.toml`, pinned by commit:
+right-to-left paragraphs in FLTK's text display. FerrisPad uses it from
+its `Cargo.toml`, pinned by commit, never by branch:
 
 ```toml
 [patch.crates-io]
 fltk-sys = { git = "https://github.com/fedro86/fltk-sys-ferrispad", rev = "<commit>" }
 ```
+
+Every commit a FerrisPad `Cargo.toml` pins has a tag here,
+`<fltk-sys version>-ferrispad.<n>` (`1.5.24-ferrispad.1` is the first),
+so it can always be fetched. Tags are never moved or deleted. How to
+change this fork, and how to move it to a new `fltk-sys`, is in
+FerrisPad's `docs/guides/BUILD_GUIDE.md`, *The FLTK fork*.
 
 ## Where it starts from
 
@@ -23,10 +29,14 @@ as its `fltk-sys/.cargo_vcs_info.json` records), with two differences
 from the published crate:
 
 - `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` already has fltk-sys's own
-  `cfltk/fltk.patch` applied. `build/source.rs` applies that patch on
-  Windows before it builds (`git apply`, whose failure on an already
-  patched file it ignores), and the file is compiled only on Windows, so
-  the built library is the same on every platform;
+  `cfltk/fltk.patch` applied, and it **must stay applied here**.
+  `build/source.rs` runs `git apply` on Windows before it builds. That
+  works in a crates.io copy, which is not in a git repository. Cargo
+  fetches this fork as a git checkout, where the same command, run from
+  `cfltk/fltk`, skips the patch without an error ("Skipped patch
+  'src/Fl_win32.cxx'", exit code 0): with the crate's own file, the
+  Windows build would lose the patch in silence. The file is compiled
+  only on Windows, so the built library is the same on every platform;
 - the 13 `Makefile`s under `fltk-sys/cfltk/fltk/` are missing (the
   top-level one and those in `cairo`, `documentation`, `examples`,
   `fltk-options`, `fluid`, `jpeg`, `libdecor/build`, `png`, `src`,
@@ -56,16 +66,17 @@ out in visual runs and right-align a right-to-left paragraph:
   by FLTK's unchanged code.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 7 files, +410 / −5 lines:
+The patch touches 8 files, +441 / −5 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +327 / −5 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +36 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +334 / −5 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +44 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
 | `fltk-sys/src/text.rs` | +16 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +11 |
+| `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +4 |
 | `fltk-sys/build/source.rs` | +4 |
 
 ## Licenses
@@ -75,7 +86,13 @@ The upstream licenses apply unchanged, to the code and to the patch:
 - fltk-rs and `fltk-sys`: MIT, `fltk-sys/LICENSE`;
 - cfltk: MIT, `fltk-sys/cfltk/LICENSE`;
 - FLTK: the GNU LGPL 2 with the FLTK exceptions, which allow static
-  linking, `fltk-sys/cfltk/fltk/COPYING`;
+  linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
+  changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
+  section 2(b) that the changed files "carry prominent notices stating
+  that you changed the files and the date of any change". The four FLTK
+  files changed here carry that notice at their top: the three with the
+  bidi layout, and `src/Fl_win32.cxx` (fltk-sys's own patch, see *Where
+  it starts from*). A later change adds its date there;
 - the libraries FLTK bundles keep their own files
   (`fltk-sys/cfltk/fltk/png/LICENSE`, `fltk-sys/cfltk/fltk/libdecor/LICENSE`,
   `fltk-sys/cfltk/fltk/src/xutf8/COPYING`, …).
