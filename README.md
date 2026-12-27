@@ -74,12 +74,12 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 13 files, +773 / −8 lines (licence notices included):
+The patch touches 13 files, +907 / −8 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +553, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +58 / −1 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +686, new |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +59 / −1 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +39 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |

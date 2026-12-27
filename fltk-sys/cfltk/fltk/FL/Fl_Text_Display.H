@@ -544,7 +544,8 @@ protected:
   bool bidi_layout(int lineStartPos, int lineLen, Bidi_Line &line) const;
   bool bidi_add_pieces(Bidi_Line &line, const int *runs, int n, int start) const;
   void bidi_measure_pieces(Bidi_Line &line) const;
-  double bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int upTo) const;
+  double bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int from, int upTo,
+                         int gap, int gapEnd) const;
   double bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const;
   int bidi_find(Bidi_Line &line, double x, bool cursor) const;
   void bidi_draw(Bidi_Line &line, int Y) const;

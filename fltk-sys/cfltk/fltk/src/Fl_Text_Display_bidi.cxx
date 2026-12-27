@@ -26,6 +26,9 @@
 //  3. bidi_layout() cuts the runs into pieces (one font and color, and tabs
 //     and the spaces at a run's edges on their own), measures them, puts
 //     them in visual order (rule L2) and gives each its x.
+//     A piece is measured whole, as it is drawn. A place inside it is found
+//     by bidi_advance(), which measures a part of its text so that every
+//     character has the font it has in the whole piece.
 //  4. bidi_handle_vline() draws the pieces, or finds the byte at an x;
 //     bidi_x() gives the cursor's x.
 //
@@ -275,8 +278,8 @@ bool Fl_Text_Display::bidi_layout(int lineStartPos, int lineLen, Bidi_Line &line
   }
   bool ok = bidi_check_runs(runs, n, line.text, start, end);
   if (ok) {
-    // bidi_override() adds up to three characters of 3 bytes
-    line.buf = (char*)malloc(line.len + 9);
+    // bidi_override() adds up to four characters of 3 bytes
+    line.buf = (char*)malloc(line.len + 12);
     ok = line.buf && bidi_add_pieces(line, runs, n, start);
   }
   if (runs != fewRuns) free(runs);
@@ -351,7 +354,7 @@ void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
       }
     }
     if (p.kind == BIDI_TEXT) {
-      p.w = bidi_text_width(line, p, p.end);
+      p.w = bidi_text_width(line, p, p.start, p.end, 0, 0);
       continue;
     }
     int a = max(from, p.start - BIDI_SPACE_CONTEXT);
@@ -381,15 +384,67 @@ static bool bidi_joins(const char *s, const char *end) {
          (c >= 0x08A0 && c <= 0x08C9);
 }
 
-/* Writes the bytes of a text piece up to byte upTo into line.buf as they are
- drawn, inside an override, and returns their number. Where that cuts a word
- of joined letters, a joiner keeps the last one in the form it has in the
- whole word: its final form can be much wider. */
-static int bidi_override(Fl_Text_Display::Bidi_Line &line, const Fl_Text_Display::Bidi_Piece &p, int upTo) {
+/* Whether c has no shape and no width of its own: a joiner, a non-joiner, a
+ direction mark, an explicit bidi control. */
+static bool bidi_is_invisible(unsigned c) {
+  return (c >= 0x200C && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) ||
+         (c >= 0x2066 && c <= 0x2069);
+}
+
+/* Whether c is a mark on the letter before it, or invisible. */
+static bool bidi_is_mark(unsigned c) {
+  return bidi_is_invisible(c) || (c >= 0x0300 && c <= 0x036F) ||
+         (c >= 0x0591 && c <= 0x05C7 && c != 0x05BE && c != 0x05C0 && c != 0x05C3 &&
+          c != 0x05C6) ||
+         (c >= 0x0610 && c <= 0x061A) || (c >= 0x064B && c <= 0x065F) || c == 0x0670 ||
+         (c >= 0x06D6 && c <= 0x06DC) || (c >= 0x06DF && c <= 0x06E4) ||
+         (c >= 0x06E7 && c <= 0x06E8) || (c >= 0x06EA && c <= 0x06ED) ||
+         (c >= 0x08D3 && c <= 0x08FF && c != 0x08E2) || (c >= 0xFE00 && c <= 0xFE0F) ||
+         (c >= 0xFE20 && c <= 0xFE2F);
+}
+
+/* Whether c belongs to no script: a sign, a space, an ASCII digit, a mark.
+ It is drawn in the font of the letters around it, which can be another one
+ than when it stands alone. By blocks: a letter-like sign may count as a
+ letter, and the other way around, only where both have the same font. */
+static bool bidi_is_sign(unsigned c) {
+  if (c < 0x80) return !((c | 0x20) >= 'a' && (c | 0x20) <= 'z');
+  if (c < 0xC0) return c != 0xAA && c != 0xBA;
+  return c == 0xD7 || c == 0xF7 || (c >= 0x02B9 && c <= 0x02DF) || c == 0x060C ||
+         c == 0x061B || c == 0x061F || c == 0x0640 || c == 0x06DD || c == 0xFD3E ||
+         c == 0xFD3F || (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x2E00 && c <= 0x2E7F) ||
+         (c >= 0x3000 && c <= 0x3004) || (c >= 0x3008 && c <= 0x3020) ||
+         (c >= 0xFE10 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFF20) || c >= 0x1D000 ||
+         bidi_is_mark(c);
+}
+
+/* The first byte from s on that is not part of a mark. */
+static const char *bidi_skip_marks(const char *s, const char *end) {
+  int len;
+  while (s < end && bidi_is_mark(fl_utf8decode(s, end, &len))) s += len;
+  return s;
+}
+
+/* Writes the bytes from..upTo of a text piece into line.buf as they are drawn,
+ inside an override, and returns their number. Where that cuts a word of
+ joined letters, a joiner keeps the letter at the cut in the form it has in
+ the whole word: its final form can be much wider. So no cut is before a
+ mark, only after it. The bytes gap..gapEnd, spaces, are left out; a
+ non-joiner keeps their two sides apart. */
+static int bidi_override(Fl_Text_Display::Bidi_Line &line, const Fl_Text_Display::Bidi_Piece &p,
+                         int from, int upTo, int gap, int gapEnd) {
+  const char *end = line.str + p.end;
   memcpy(line.buf, p.rtl() ? "\xE2\x80\xAE" : "\xE2\x80\xAD", 3); // RLO, LRO
-  int n = 3 + bidi_copy(line.buf + 3, line.str + p.start, upTo - p.start);
+  int n = 3;
+  if (gap < gapEnd) {
+    n += bidi_copy(line.buf + n, line.str + from, gap - from);
+    memcpy(line.buf + n, "\xE2\x80\x8C", 3); // ZWNJ
+    n += 3;
+    from = gapEnd;
+  }
+  n += bidi_copy(line.buf + n, line.str + from, upTo - from);
   if (n == 3) return 0;
-  if (upTo < p.end && bidi_joins(line.str + upTo, line.str + p.end)) {
+  if (upTo < p.end && bidi_joins(line.str + upTo, end)) {
     memcpy(line.buf + n, "\xE2\x80\x8D", 3); // ZWJ
     n += 3;
   }
@@ -397,22 +452,97 @@ static int bidi_override(Fl_Text_Display::Bidi_Line &line, const Fl_Text_Display
   return n + 3;
 }
 
-/* The width of a text piece's first bytes, up to byte upTo, as drawn. */
-double Fl_Text_Display::bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
-  int n = bidi_override(line, p, upTo);
+/* The width of the bytes from..upTo of a text piece, without gap..gapEnd, as
+ drawn. */
+double Fl_Text_Display::bidi_text_width(Bidi_Line &line, const Bidi_Piece &p, int from, int upTo,
+                                        int gap, int gapEnd) const {
+  int n = bidi_override(line, p, from, upTo, gap, gapEnd);
   return n ? string_width(line.buf, n, p.style) : 0;
 }
 
-/* The distance from a piece's logical start (its right edge when it reads
- right to left) to byte upTo. */
+/* The first letter at or after s, or end. */
+static const char *bidi_skip_signs(const char *s, const char *end) {
+  int len;
+  while (s < end && bidi_is_sign(fl_utf8decode(s, end, &len))) s += len;
+  return s;
+}
+
+/* The first byte after the character at s and its marks. */
+static const char *bidi_skip_letter(const char *s, const char *end) {
+  if (s >= end) return end;
+  int len;
+  fl_utf8decode(s, end, &len); // never past the end, as fl_utf8len1() can be
+  return bidi_skip_marks(s + len, end);
+}
+
+/*
+ The distance from a piece's logical start (its right edge when it reads
+ right to left) to byte upTo: the width of the text before upTo, in the fonts
+ it has in the whole piece.
+
+ A sign is drawn in the font of the letters before it, and the signs before
+ the piece's first letter in the font of that letter: "//" before an Arabic
+ word in the Arabic font. So the text before upTo is measured from the
+ piece's start only when there is a letter in it. Before the first letter,
+ it is the text up to and with that letter, less the same text from upTo on.
+
+ A space can take the font of the character before it, of the next one, or
+ the main font, so its width is what the text gets wider by when it is there.
+
+ This measures the text of the piece up to a little after upTo, one to four
+ times.
+ */
 double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
   if (upTo <= p.start) return 0;
   if (upTo >= p.end) return p.w;
-  if (p.kind == BIDI_TEXT) {
-    double w = bidi_text_width(line, p, upTo);
-    return w < p.w ? w : p.w;
+  if (p.kind != BIDI_TEXT) return p.w * (upTo - p.start) / (p.end - p.start);
+  const char *s = line.str, *start = s + p.start, *end = s + p.end;
+  const char *letter = bidi_skip_signs(start, end);
+  const char *to = bidi_skip_marks(s + upTo, end);
+  if (to >= end) return p.w;
+  bool signsOnly = to <= letter;
+
+  // The spaces around upTo (a piece neither starts nor ends with one), and
+  // the invisible characters among them.
+  const char *gap = to, *gapEnd = to;
+  int before = 0, after = 0;
+  while (gap > start) {
+    const char *c = fl_utf8back(gap - 1, start, end);
+    if (*c == ' ') before++;
+    else if (!bidi_is_invisible(fl_utf8decode(c, end, NULL))) break;
+    gap = c;
   }
-  return p.w * (upTo - p.start) / (p.end - p.start);
+  while (gapEnd < end) {
+    int len;
+    if (*gapEnd == ' ') { after++; len = 1; }
+    else if (!bidi_is_invisible(fl_utf8decode(gapEnd, end, &len))) break;
+    gapEnd += len;
+  }
+  double spaces = 0;
+  if (before + after) {
+    int next = (int)(bidi_skip_letter(signsOnly ? letter : gapEnd, end) - s);
+    spaces = bidi_text_width(line, p, p.start, next, 0, 0) -
+             bidi_text_width(line, p, p.start, next, (int)(gap - s), (int)(gapEnd - s));
+    if (spaces < 0) spaces = 0;
+    if (signsOnly) {
+      spaces *= -double(after) / (before + after); // back from their end
+      to = gapEnd;
+    } else {
+      spaces *= double(before) / (before + after);
+      to = gap;
+    }
+  }
+
+  double w;
+  if (signsOnly) {
+    int next = (int)(bidi_skip_letter(letter, end) - s);
+    w = bidi_text_width(line, p, p.start, next, 0, 0) -
+        bidi_text_width(line, p, (int)(to - s), next, 0, 0);
+  } else {
+    w = bidi_text_width(line, p, p.start, (int)(to - s), 0, 0);
+  }
+  w += spaces;
+  return w <= 0 ? 0 : w < p.w ? w : p.w;
 }
 
 /* The byte of the visual line at x (from zero): the character there, or, for
@@ -446,7 +576,10 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
       next = (int)(fl_utf8_next_composed_char(line.str + i, line.str + p.end) - line.str);
     if (next <= i || next > p.end) next = p.end;
     double after = bidi_advance(line, p, next);
-    if (after > d) return (cursor && after - d < d - before) ? next : i;
+    // A character has its left edge, and not its right one: in a piece that
+    // reads right to left that is the far edge.
+    if (after > d || (p.rtl() && !cursor && after == d && after > before))
+      return (cursor && after - d < d - before) ? next : i;
     before = after;
     i = next;
   }
@@ -481,7 +614,7 @@ void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
         const char *s = line.str + p.start;
         int n = p.end - p.start;
         if (p.kind == BIDI_TEXT) {
-          n = bidi_override(line, p, p.end);
+          n = bidi_override(line, p, p.start, p.end, 0, 0);
           s = line.buf;
         }
         if (n == 0) continue;
