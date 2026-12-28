@@ -97,20 +97,21 @@ it works:
   FLTK a zero-width joiner next to a newline ties the two together, and the
   text display then puts both lines in one row. Next to a space it ties the
   space to a letter, and in a line wrapped at that space the letter is drawn at
-  the end of the row, but `line_end()` leaves it out.
+  the end of the row, but `line_end()` leaves it out. Nor is what follows a whole
+  flag part of it: with a loose joiner there, Backspace left half of the flag.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1759 / −51 lines (licence notices included):
+The patch touches 14 files, +1792 / −67 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1376, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1380, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +99 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +119 / −29 |
-| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +29 / −7 |
+| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
