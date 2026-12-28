@@ -861,7 +861,8 @@ int Fl_Text_Display::cursor_x_from_zero(int lineStartPos, int pos) const {
 // character reads, at its start otherwise. So where two directions meet, and a
 // position has two places on screen, the cursor stays next to the character it
 // crossed. mCursorAfter remembers it, and nothing else does: insert_position()
-// with another position and every edit clear it, and typing sets it.
+// with another position and every edit clear it, and typing and Backspace set it
+// (next to the character before the cursor). Delete keeps the cursor's place.
 //
 // At a row's edge the cursor goes to the next row, or to the one before: in a
 // line that reads right to left the next one is what comes after the left
@@ -875,6 +876,9 @@ struct Fl_Text_Display::Bidi_Place {
   int row, len;
   int pos;
   bool after;
+  // The row's line, once next_row() has asked for it: line_goes_left(), which
+  // looks at every line with no letter around that one.
+  bool known, left, neutral;
 };
 
 static bool bidi_is_lam(unsigned c) { return c == 0x0644; }
@@ -995,10 +999,12 @@ int Fl_Text_Display::line_direction(int pos, int *start, int *end) const {
 
 /* Whether the line around pos goes on after its left edge: it reads right to
  left. A line with no letter (an empty one, a number) does so when the lines
- with letters above and below it do. */
-bool Fl_Text_Display::line_goes_left(int pos) const {
+ with letters above and below it do: *neutral then tells that this answer goes
+ for the next line with no letter too. */
+bool Fl_Text_Display::line_goes_left(int pos, bool *neutral) const {
   int start, end, a, b;
   int d = line_direction(pos, &start, &end);
+  if (neutral) *neutral = d < 0;
   if (d >= 0) return d != 0;
   bool found = false;
   for (int p = start; p > 0; p = a) {
@@ -1069,19 +1075,17 @@ bool Fl_Text_Display::step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir
 /* Puts the place at the row's left edge (dir 1: from there a step goes right)
  or at its right edge (dir -1). */
 void Fl_Text_Display::row_edge(const Bidi_Line *line, Bidi_Place &at, int dir) const {
-  bool cut = row_is_cut(at.row, at.len);
   at.pos = at.row;
   at.after = false;
   if (!line) {
-    if (dir < 0) at.pos += at.len;
-    if (dir < 0 && cut) at.pos = max(mBuffer->prev_char_clipped(at.pos), at.row);
+    if (dir < 0) at.pos += at.len; // of a cut row: the next row's start
     return;
   }
   if (line->nPieces == 0) return;
   const Bidi_Piece &p = line->pieces[dir > 0 ? 0 : line->nPieces - 1];
   at.after = (dir > 0) == (p.rtl() != 0);
   at.pos += at.after ? p.end : p.start;
-  if (cut && at.after && p.end == line->len && !step_in_row(line, at, dir)) {
+  if (at.after && p.end == line->len && row_is_cut(at.row, at.len) && !step_in_row(line, at, dir)) {
     at.pos = at.row;
     at.after = false;
   }
@@ -1119,23 +1123,32 @@ bool Fl_Text_Display::at_word(const Bidi_Line *line, Bidi_Place &at) const {
 }
 
 /* Goes to the row that follows the left (dir -1) or the right edge of this
- one, or returns false at an end of the text. Then *inward is the way from the
+ one. Then *inward is the way from the
  edge where the cursor enters it, and *turned tells that the new row reads the
- other way. */
-bool Fl_Text_Display::next_row(Bidi_Place &at, int dir, int *inward, bool *turned) {
-  bool left = line_goes_left(at.row), forward = (dir < 0) == left;
-  if (forward ? at.row + at.len >= mBuffer->length() : at.row == 0) return false;
+ other way. Returns 1, 0 at an end of the text, or -1 when FLTK's table of the
+ rows does not lead to another one. */
+int Fl_Text_Display::next_row(Bidi_Place &at, int dir, int *inward, bool *turned) {
+  if (!at.known) at.left = line_goes_left(at.row, &at.neutral);
+  bool left = at.left, forward = (dir < 0) == left;
+  if (forward ? at.row + at.len >= mBuffer->length() : at.row == 0) return 0;
   int len, next = forward ? skip_lines(at.row, 1, true)
                           : row_of(mBuffer->prev_char_clipped(at.row), &len);
-  if (forward ? next <= at.row : next >= at.row) return false; // never twice the same row
+  if (forward ? next <= at.row : next >= at.row) return -1;
   bool newLine = mBuffer->byte_at(max(next, at.row) - 1) == '\n';
-  bool nextLeft = newLine ? line_goes_left(next) : left;
+  bool nextLeft = left, neutral = at.neutral;
+  // From a line with no letter to another one the answer stays the same.
+  int start, end;
+  if (newLine && !(at.neutral && line_direction(next, &start, &end) < 0))
+    nextLeft = line_goes_left(next, &neutral);
   *turned = nextLeft != left;
   // forward from its start edge, back from its end
   *inward = (forward != nextLeft) ? 1 : -1;
   at.row = next;
   at.len = line_end(next, true) - next;
-  return true;
+  at.known = true;
+  at.left = nextLeft;
+  at.neutral = neutral;
+  return 1;
 }
 
 /* Moves the cursor to pos: to the character there, or after the one before. */
@@ -1143,6 +1156,7 @@ void Fl_Text_Display::place_cursor(int pos, bool after) {
   insert_position(pos);
   if ((mCursorAfter != 0) == after) return;
   mCursorAfter = after;
+  mCursorPreferredXPos = -1; // another place on screen: Up and Down go on from it
   redisplay_range(mBuffer->prev_char_clipped(mCursorPos), mBuffer->next_char(mCursorPos));
 }
 
@@ -1156,6 +1170,26 @@ void Fl_Text_Display::place_cursor_near(int x) {
     place_cursor(mCursorPos, abs(x - after) < abs(x - before));
 }
 
+/* Deletes the selection. The cursor is then next to the character before it, as
+ after typing. With stay it keeps its place on screen instead: next to the
+ character it was next to or, when that one is deleted, to the one that comes
+ in its place. */
+void Fl_Text_Display::delete_selection(bool stay) {
+  int start, end, len, x, y;
+  if (!mBuffer->selection_position(&start, &end)) return;
+  bool after = true;
+  if (stay && (mCursorPos == start || mCursorPos == end)) {
+    int row = row_of(mCursorPos, &len);
+    if (bidi_x(row, len, mCursorPos, &x) && bidi_x(row, len, mCursorPos, &y, true) && x != y)
+      after = mCursorAfter != 0;
+    else // next to two characters: the one that is not deleted
+      after = mCursorPos == start;
+  }
+  insert_position(start);
+  mBuffer->remove_selection();
+  place_cursor(start, after);
+}
+
 /* Whether the text from start to end has its end further left on screen. */
 bool Fl_Text_Display::ends_on_the_left(int start, int end) const {
   int from, to, len, a, b;
@@ -1165,6 +1199,14 @@ bool Fl_Text_Display::ends_on_the_left(int start, int end) const {
       return b < a;
   }
   return line_goes_left(start);
+}
+
+/* FLTK's own move from this position, forward or back in the text. */
+int Fl_Text_Display::move_in_text(int from, bool forward, bool word) {
+  insert_position(from);
+  if (word) forward ? next_word() : previous_word();
+  else forward ? move_right() : move_left();
+  return mCursorPos != from;
 }
 
 /*
@@ -1177,15 +1219,15 @@ int Fl_Text_Display::move_on_screen(int dir, bool word) {
   // FLTK's own move first: with no right-to-left text near, it is the answer.
   int from = mCursorPos;
   bool after = mCursorAfter != 0;
-  if (word) dir < 0 ? previous_word() : next_word();
-  else dir < 0 ? move_left() : move_right();
-  if (!bidi_between(from, mCursorPos)) return mCursorPos != from;
+  int moved = move_in_text(from, dir > 0, word);
+  if (!bidi_between(from, mCursorPos)) return moved;
   place_cursor(from, after);
 
   Bidi_Place at;
   at.row = row_of(from, &at.len);
   at.pos = from;
   at.after = after;
+  at.known = false;
   Bidi_Line *line = bidi_layout(at.row, at.len);
   int x = line_x(line, at); // in the first row
   for (;;) {
@@ -1198,7 +1240,8 @@ int Fl_Text_Display::move_on_screen(int dir, bool word) {
     }
     int inward;
     bool turned;
-    if (!next_row(at, dir, &inward, &turned)) {
+    int row = at.row, more = next_row(at, dir, &inward, &turned);
+    if (more == 0) {
       if (!word) return 0;
       row_edge(line, at, -dir); // the text's end: no word further on
       if (line_x(line, at) == x) return 0;
@@ -1208,6 +1251,10 @@ int Fl_Text_Display::move_on_screen(int dir, bool word) {
     x = INT_MIN;
     line = bidi_layout(at.row, at.len);
     row_edge(line, at, inward);
+    // Never held up in a row: if this position still shows in the old one, on
+    // in the text, the way this edge leads.
+    if (more < 0 || row_of(at.pos, &inward) == row)
+      return move_in_text(from, (dir < 0) == line_goes_left(from), word);
     // Where the direction turns, this key would only lead back.
     if (!word || turned || at_word(line, at)) {
       place_cursor(at.pos, at.after);

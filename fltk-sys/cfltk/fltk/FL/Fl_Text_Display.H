@@ -564,17 +564,19 @@ protected:
   int move_on_screen(int dir, bool word);
   void place_cursor(int pos, bool after);
   void place_cursor_near(int x);
+  void delete_selection(bool stay);
+  int move_in_text(int from, bool forward, bool word);
   bool ends_on_the_left(int start, int end) const;
   int row_of(int pos, int *len) const;
   bool row_is_cut(int start, int len) const;
   int line_direction(int pos, int *start, int *end) const;
-  bool line_goes_left(int pos) const;
+  bool line_goes_left(int pos, bool *neutral = 0) const;
   bool bidi_between(int from, int to) const;
   int line_x(Bidi_Line *line, const Bidi_Place &at) const;
   bool at_word(const Bidi_Line *line, Bidi_Place &at) const;
   bool step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir) const;
   void row_edge(const Bidi_Line *line, Bidi_Place &at, int dir) const;
-  bool next_row(Bidi_Place &at, int dir, int *inward, bool *turned);
+  int next_row(Bidi_Place &at, int dir, int *inward, bool *turned);
 
   int handle_rmb(int readonly);
 

@@ -76,28 +76,33 @@ it works:
 - Left and Right, also with Shift and Ctrl, move the cursor by screen order in
   and next to right-to-left text. Where two directions meet, one position in
   the text has two places on screen: `mCursorAfter` remembers which one the
-  cursor is at. `move_left()`, `next_word()` and the other public functions
+  cursor is at, also after typing, Backspace and Delete. `move_left()`, `next_word()` and the other public functions
   keep FLTK's order of the text.
+- A line end is never part of a composed character
+  (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
+  FLTK a zero-width joiner next to a newline ties the two together, and the
+  text display then puts both lines in one row.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 13 files, +1497 / −17 lines (licence notices included):
+The patch touches 14 files, +1579 / −28 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1217, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +87 / −1 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +66 / −10 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1264, new |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +89 / −1 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +67 / −10 |
+| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +27 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +13 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +16 / −6 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +20 / −10 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
-| `fltk-sys/build/source.rs` | +9 |
+| `fltk-sys/build/source.rs` | +10 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +8 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
 
@@ -111,7 +116,7 @@ The upstream licenses apply unchanged, to the code and to the patch:
   linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
   changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
   section 2(b) that the changed files "carry prominent notices stating
-  that you changed the files and the date of any change". The eight FLTK
+  that you changed the files and the date of any change". The nine FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
   for fltk-sys's own patch, see *Where it starts from*), and the new file,
   `src/Fl_Text_Display_bidi.cxx`, says that it is not part of FLTK. A

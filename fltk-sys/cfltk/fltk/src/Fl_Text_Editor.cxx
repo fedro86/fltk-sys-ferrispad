@@ -18,7 +18,7 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20:
 // the Left and Right keys swapped in a right-to-left paragraph; on 2026-12-27,
 // comments only; on 2026-12-28, instead of the swap, Left and Right by screen
-// order.
+// order, and the side of the cursor after Backspace, Delete and Cut.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -276,7 +276,7 @@ int Fl_Text_Editor::kf_backspace(int, Fl_Text_Editor* e) {
     int p2 = e->buffer()->next_char(p1);
     e->buffer()->select(p1, p2);
   }
-  kill_selection(e);
+  e->delete_selection(false); // FerrisPad fork
   e->show_insert_position();
   e->set_changed();
   if (e->when()&FL_WHEN_CHANGED) e->do_callback(FL_REASON_CHANGED);
@@ -553,7 +553,7 @@ int Fl_Text_Editor::kf_delete(int, Fl_Text_Editor* e) {
     e->buffer()->select(p1, p2);
   }
 
-  kill_selection(e);
+  e->delete_selection(true); // FerrisPad fork
   e->show_insert_position();
   e->set_changed();
   if (e->when()&FL_WHEN_CHANGED) e->do_callback(FL_REASON_CHANGED);
@@ -577,7 +577,7 @@ int Fl_Text_Editor::kf_copy(int, Fl_Text_Editor* e) {
 */
 int Fl_Text_Editor::kf_cut(int c, Fl_Text_Editor* e) {
   kf_copy(c, e);
-  kill_selection(e);
+  e->delete_selection(true); // FerrisPad fork
   e->set_changed();
   if (e->when()&FL_WHEN_CHANGED) e->do_callback(FL_REASON_CHANGED);
   return 1;
@@ -653,7 +653,7 @@ int Fl_Text_Editor::handle_key() {
       if ( dp < 0 ) dp = 0;
       buffer()->select(dp, insert_position());
     }
-    kill_selection(this);
+    delete_selection(false); // FerrisPad fork
     if (Fl::event_length()) {
       if (insert_mode()) insert(Fl::event_text());
       else overstrike(Fl::event_text());

@@ -4400,6 +4400,7 @@ int Fl_Text_Display::handle(int event) {
           buffer()->primary_selection()->includes(dragPos) && !(Fl::event_state()&FL_SHIFT) ) {
         buffer()->unselect(); // clicking in the selection: unselect and move cursor
         insert_position(dragPos);
+        place_cursor_near(Fl::event_x() - text_area.x + mHorizOffset); // FerrisPad fork
         dragType = DRAG_CHAR;
         return 1;
       } else if (Fl::event_clicks() == DRAG_LINE && Fl::event_button() == FL_LEFT_MOUSE) {
