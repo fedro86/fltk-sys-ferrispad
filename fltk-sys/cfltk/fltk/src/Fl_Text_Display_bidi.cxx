@@ -256,12 +256,17 @@ void Fl_Text_Display::paragraph_rtl(int rtl) {
 
 static bool bidi_is_continuation(char c) { return (c & 0xC0) == 0x80; }
 
-/* Whether a character begins at this byte that is never a later part of an
- emoji sequence. Those begin with 0xE2 (the joiner, the keycap, some signs),
- 0xEF (variation selectors) or 0xF0 and higher. */
-static bool bidi_starts_character(char c) {
-  unsigned char b = c;
-  return !bidi_is_continuation(c) && b < 0xEF && b != 0xE2;
+/* Where to halve the text from..to of s (up to end) when looking for a
+ character in it: the last one that begins in its first half, or from. It goes
+ through the characters as fl_utf8_next_composed_char() does, from one that
+ begins at from, so it never cuts an emoji sequence. It measures nothing. */
+static int bidi_halfway(const char *s, int from, int to, int end) {
+  int mid = from;
+  for (int next = from; next <= (from + to) / 2; ) {
+    mid = next;
+    next = max(mid + 1, (int)(fl_utf8_next_composed_char(s + mid, s + end) - s));
+  }
+  return mid;
 }
 
 /* An explicit bidi control: U+202A..U+202E or U+2066..U+2069. */
@@ -749,10 +754,11 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   int from = p.start;
   if (p.kind == BIDI_TEXT) {
     for (int to = p.end; to - from > 32; ) {
-      int mid = (from + to) / 2;
-      while (mid > from && !bidi_starts_character(line.str[mid])) mid--;
+      int mid = bidi_halfway(line.str, from, to, p.end);
       if (mid == from) break;
-      if (bidi_advance(line, p, mid) <= d) from = mid;
+      double w = bidi_advance(line, p, mid);
+      // At the very edge as below, or the answer depends on where it halves.
+      if (w < d || (w == d && (cursor || !p.rtl()))) from = mid;
       else to = mid;
     }
   }
@@ -840,13 +846,7 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
   int from = 0;
   if (!mParagraphRTL) return from;
   for (int to = len; to - from > 8; ) {
-    // The last character that begins in the first half, found as find_x() goes
-    // through them, so that no emoji sequence is cut. It costs no measuring.
-    int mid = from;
-    for (int next = from; next <= (from + to) / 2; ) {
-      mid = next;
-      next = (int)(fl_utf8_next_composed_char(s + mid, s + len) - s);
-    }
+    int mid = bidi_halfway(s, from, to, len);
     if (mid == from) break;
     int w = int(string_width(s, mid, style));
     if (w <= x) {
