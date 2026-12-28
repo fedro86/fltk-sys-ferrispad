@@ -91,11 +91,12 @@
 /* So does a visual line of this many bytes with more changes of direction
  (runs) than this. Each run is measured on its own, so a text that changes
  direction at each letter costs several times what FLTK's own path does. Up to
- this limit a layout costs at most about three times as much as one draw there,
- and it is made once. The cuts at styles do not count: FLTK's own path makes
- them too, and "The cache" above says why they cannot. Prose and
- source code stay below it: a foreign word in each sentence makes two runs per
- sentence, and "word": 12, in a list makes three in at least 12 bytes. */
+ this limit the first draw costs up to about 4.5 times as much as FLTK's own
+ (one-letter words, in short lines), and the layout is made once. The cuts at
+ styles do not count: FLTK's own path makes them too, and "The cache" above says
+ why they cannot. Prose and source code stay below it: a foreign word in each
+ sentence makes two runs per sentence, and ("word", 12), in a list makes three,
+ in at least 12 bytes when the word has two letters or more. */
 #define BIDI_MAX_RUNS(bytes) (128 + (bytes) / 4)
 
 /* The most the cache holds: lines, and bytes of their text and pieces. It has
@@ -128,14 +129,15 @@ struct Fl_Text_Display::Bidi_Piece {
 struct Bidi_Key {
   int textLen;          // bytes of the logical line, without its line ending
   int start, len;       // the visual line in it, without a line ending
-  int rtlWidth;         // text_area.w in a right-to-left paragraph, or -1
+  int rtl;              // whether the paragraph is a right-to-left one
+  int rtlWidth;         // text_area.w (which can be -1) if it is, or 0
   double tab;           // the distance between tab stops
   const void *driver;   // what measures the text: the screen or, say, a printer
   float scale;          // the screen's scale
 
   bool operator==(const Bidi_Key &k) const {
     return textLen == k.textLen && start == k.start && len == k.len &&
-           rtlWidth == k.rtlWidth && tab == k.tab && driver == k.driver &&
+           rtl == k.rtl && rtlWidth == k.rtlWidth && tab == k.tab && driver == k.driver &&
            scale == k.scale;
   }
 };
@@ -145,6 +147,7 @@ struct Bidi_Key {
 struct Fl_Text_Display::Bidi_Line {
   Bidi_Key key;
   bool laidOut;         // false: FLTK's own path draws the line
+  bool noMemory;        // and only because there was no memory: not kept
   char *text;           // the logical line, without its line ending
   const char *str;      // the visual line, inside text
   int len;              // its length in bytes, without a line ending
@@ -154,7 +157,7 @@ struct Fl_Text_Display::Bidi_Line {
   int nPieces, room;
   double width;
 
-  Bidi_Line(const Bidi_Key &k) : key(k), laidOut(false), text(NULL), str(NULL), len(k.len), startPos(0),
+  Bidi_Line(const Bidi_Key &k) : key(k), laidOut(false), noMemory(false), text(NULL), str(NULL), len(k.len), startPos(0),
     vlineLen(0), pieces(NULL), nPieces(0), room(0), width(0) {}
   ~Bidi_Line() { free(pieces); free(text); }
 
@@ -162,13 +165,16 @@ struct Fl_Text_Display::Bidi_Line {
     return sizeof(*this) + key.textLen + 1 + sizeof(Bidi_Piece) * room;
   }
 
-  // Appends a piece; returns false when there is no memory.
+  // Appends a piece; returns false and sets noMemory when there is no memory.
   bool add(int start, int end, int kind, int style, int level) {
     if (start >= end) return true;
     if (nPieces == room) {
       int newRoom = room ? 2 * room : 16;
       Bidi_Piece *p = (Bidi_Piece*)realloc(pieces, sizeof(Bidi_Piece) * newRoom);
-      if (!p) return false;
+      if (!p) {
+        noMemory = true;
+        return false;
+      }
       pieces = p;
       room = newRoom;
     }
@@ -389,7 +395,7 @@ bool Fl_Text_Display::bidi_is_current(const Bidi_Line &line, int logStart,
  cache or new. The cache owns it, and may free it at the next call. NULL when
  FLTK's own path draws the line: see bidi_line_bounds(), or the hook says that
  the line reads left to right (0 runs) or cannot be laid out, or its runs are
- bad or too many.
+ bad or too many, or there is no memory for them (asked again next time).
  */
 Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int lineLen) const {
   int logStart, logEnd;
@@ -401,7 +407,8 @@ Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int l
   if (key.textLen > 0 && *mBuffer->address(logEnd - 1) == '\r') key.textLen--;
   key.start = min(lineStartPos - logStart, key.textLen);
   key.len = min(max(lineLen, 0), key.textLen - key.start);
-  key.rtlWidth = mParagraphRTL ? text_area.w : -1;
+  key.rtl = mParagraphRTL;
+  key.rtlWidth = mParagraphRTL ? text_area.w : 0;
   key.tab = col_to_x(mBuffer->tab_distance());
   key.driver = fl_graphics_driver;
   key.scale = fl_graphics_driver->scale();
@@ -421,6 +428,10 @@ Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int l
     line->startPos = lineStartPos;
     line->vlineLen = lineLen;
     line->laidOut = bidi_new_line(*line);
+    if (line->noMemory) {
+      delete line;
+      return NULL;
+    }
     line->trim();
     bidi_keep(line);
   }
@@ -444,7 +455,10 @@ bool Fl_Text_Display::bidi_new_line(Bidi_Line &line) const {
   if (n <= 0 || n > line.len || n > BIDI_MAX_RUNS(line.len)) return false;
   if (n > 32) {
     runs = (int*)malloc(sizeof(int) * 3 * n);
-    if (!runs) return false;
+    if (!runs) {
+      line.noMemory = true;
+      return false;
+    }
     if (bidi_hook_(line.text, line.key.textLen, start, end, mParagraphRTL, runs, n) != n) {
       free(runs);
       return false;
