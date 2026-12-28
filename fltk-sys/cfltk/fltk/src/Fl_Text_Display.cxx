@@ -1303,7 +1303,8 @@ void Fl_Text_Display::display_insert() {
       return;   /* Give up, it's not worth it (but why does it fail?) */
     }
   }
-  // FerrisPad fork: from left to right, both X in a left-to-right paragraph
+  // FerrisPad fork: what to show, from left to right: the cursor, and a word
+  // before it that goes against the paragraph (both X in left-to-right text)
   int left = X, right = X, sign = mParagraphRTL ? -1 : 1;
   bidi_typed_word(mCursorPos, &left, &right);
   if (right > text_area.x + text_area.w)
@@ -2129,6 +2130,16 @@ int Fl_Text_Display::handle_vline(
     mode = FIND_INDEX;
   } else {
     X = lineX;
+  }
+
+  // FerrisPad fork: tabs count from where the line begins, in X's terms. (In a
+  // left-to-right paragraph FLTK takes it on screen for FIND_INDEX_FROM_ZERO too.)
+  if (mParagraphRTL) lineX = X;
+
+  // FerrisPad fork: left of the line; find_x() takes a distance to the right
+  if (mParagraphRTL && mode==FIND_INDEX && rightClip<=X) {
+    free(lineStr);
+    return lineStartPos;
   }
 
   // In DRAW_LINE mode, the first iteration of the loop will draw all

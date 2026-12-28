@@ -826,8 +826,13 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
   int from = 0;
   if (!mParagraphRTL) return from;
   for (int to = len; to - from > 8; ) {
-    int mid = (from + to) / 2;
-    while (mid > from && !bidi_starts_character(s[mid])) mid--;
+    // The last character that begins in the first half, found as find_x() goes
+    // through them, so that no emoji sequence is cut. It costs no measuring.
+    int mid = from;
+    for (int next = from; next <= (from + to) / 2; ) {
+      mid = next;
+      next = (int)(fl_utf8_next_composed_char(s + mid, s + len) - s);
+    }
     if (mid == from) break;
     int w = int(string_width(s, mid, style));
     if (w <= x) {
@@ -841,18 +846,19 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
 }
 
 /* What to scroll into view with a cursor at x *left == *right on screen, at
- buffer position pos of a right-to-left paragraph. After a left-to-right word
- the cursor stands at the word's right end, and the word is to its left: one
- that is typed at the end of a line would grow out of view. So the word (its
- piece) is shown with the cursor, when both fit. */
+ buffer position pos. In a right-to-left paragraph the cursor stands at the
+ right end of the left-to-right word before it, and the word is to its left:
+ one that is typed at the end of a line would grow out of view. In a
+ left-to-right paragraph so does a right-to-left word, to the right. So the
+ word (its piece) is shown with the cursor, when both fit. */
 void Fl_Text_Display::bidi_typed_word(int pos, int *left, int *right) const {
   int visLine;
-  if (!mParagraphRTL || !position_to_line(pos, &visLine) || mLineStarts[visLine] == -1) return;
+  if (!position_to_line(pos, &visLine) || mLineStarts[visLine] == -1) return;
   const Bidi_Line *line = bidi_layout(mLineStarts[visLine], vline_length(visLine));
   if (!line) return;
   for (int k = 0; k < line->nPieces; k++) {
     const Bidi_Piece &p = line->pieces[k];
-    if (p.rtl() || p.end != pos - mLineStarts[visLine]) continue;
+    if (p.rtl() == mParagraphRTL || p.end != pos - mLineStarts[visLine]) continue;
     int l = min(*left, x_of_zero() + int(floor(p.x)));
     int r = max(*right, x_of_zero() + int(ceil(p.x + p.w)));
     if (r - l <= text_area.w) {
