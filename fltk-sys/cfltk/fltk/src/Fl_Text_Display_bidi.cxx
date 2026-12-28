@@ -3,7 +3,8 @@
 //
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
-// from code first written in Fl_Text_Display.cxx on 2026-12-20. It is under
+// from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
+// 2026-12-28 (horizontal scrolling). It is under
 // the same license as FLTK, see the file "COPYING". Source of the changed
 // library: https://github.com/fedro86/fltk-sys-ferrispad
 //
@@ -61,8 +62,20 @@
 //
 // x coordinates in a layout are "from zero": from the text area's left edge,
 // before horizontal scrolling. A left-to-right paragraph starts at 0, a
-// right-to-left one at text_area.w and goes to the left.
+// right-to-left one at text_area.w and goes to the left, below 0 when it is
+// wider than the text area.
 //
+// Horizontal scrolling
+// --------------------
+// mHorizOffset says how far the view is from the edge where the paragraphs
+// start. For left-to-right paragraphs that is what it always was. For
+// right-to-left ones it counts from the right edge, so the start of the lines
+// stays in place when the window or the longest line changes. Its range is the
+// same, 0 to longest_vline() - text_area.w. Only x_of_zero(), the scrollbar's
+// value and the direction of a scroll by an amount on screen differ.
+//
+
+#include <math.h>
 
 /* A logical line longer than this many bytes keeps FLTK's own drawing: the
  hook resolves all of it, for each visual line that is laid out. */
@@ -733,7 +746,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
 }
 
 void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
-  double zero = text_area.x - mHorizOffset;
+  double zero = x_of_zero();
   // The background of the whole line, then of each piece, then the text, so
   // that text over a piece's edge is not cut.
   int style = position_style(line.startPos, line.vlineLen, line.vlineLen);
@@ -775,6 +788,67 @@ void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
   }
 }
 
+/* Where zero is on screen: the text moves left as a left-to-right paragraph
+ is scrolled, and right as a right-to-left one is. */
+int Fl_Text_Display::x_of_zero() const {
+  return text_area.x + (mParagraphRTL ? mHorizOffset : -mHorizOffset);
+}
+
+/* Where a visual line that FLTK's own path draws begins, from zero. FLTK
+ draws it from its left end. In a right-to-left paragraph a line wider than the
+ text area ends at the right edge, as the lines laid out here do, so that
+ scrolling reaches all of it. */
+int Fl_Text_Display::fltk_line_zero(int lineStartPos, int lineLen) const {
+  if (!mParagraphRTL || lineStartPos == -1) return 0;
+  return min(0, text_area.w - handle_vline(GET_WIDTH, lineStartPos, lineLen, 0, 0, 0, 0, 0, 0));
+}
+
+/* Where find_x() starts to look for x in text on FLTK's own path: a byte
+ shortly before it, and the width of the text up to there. find_x() measures
+ all the text before each character it passes. In a right-to-left paragraph the
+ view begins at the far end of such a line, so from its first byte a click in
+ 32 KB took a minute. In a left-to-right paragraph FLTK's own way stays. */
+int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, int *width) const {
+  int from = 0;
+  if (!mParagraphRTL) return from;
+  for (int to = len; to - from > 8; ) {
+    int mid = (from + to) / 2;
+    while (mid > from && !bidi_starts_character(s[mid])) mid--;
+    if (mid == from) break;
+    int w = int(string_width(s, mid, style));
+    if (w <= x) {
+      from = mid;
+      *width = w;
+    } else {
+      to = mid;
+    }
+  }
+  return from;
+}
+
+/* What to scroll into view with a cursor at x *left == *right on screen, at
+ buffer position pos of a right-to-left paragraph. After a left-to-right word
+ the cursor stands at the word's right end, and the word is to its left: one
+ that is typed at the end of a line would grow out of view. So the word (its
+ piece) is shown with the cursor, when both fit. */
+void Fl_Text_Display::bidi_typed_word(int pos, int *left, int *right) const {
+  int visLine;
+  if (!mParagraphRTL || !position_to_line(pos, &visLine) || mLineStarts[visLine] == -1) return;
+  const Bidi_Line *line = bidi_layout(mLineStarts[visLine], vline_length(visLine));
+  if (!line) return;
+  for (int k = 0; k < line->nPieces; k++) {
+    const Bidi_Piece &p = line->pieces[k];
+    if (p.rtl() || p.end != pos - mLineStarts[visLine]) continue;
+    int l = min(*left, x_of_zero() + int(floor(p.x)));
+    int r = max(*right, x_of_zero() + int(ceil(p.x + p.w)));
+    if (r - l <= text_area.w) {
+      *left = l;
+      *right = r;
+    }
+    return;
+  }
+}
+
 /* handle_vline() for a line that is laid out here, or false for a line on
  FLTK's own path. x is what handle_vline() gets as rightClip. */
 bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
@@ -788,13 +862,14 @@ bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
       *ret = lineStartPos + lineLen;
       break;
     case GET_WIDTH:
-      *ret = int(line.width);
+      // all of it, or its left end could not be scrolled to
+      *ret = mParagraphRTL ? int(ceil(line.width)) : int(line.width);
       break;
     case FIND_INDEX_FROM_ZERO:
       *ret = lineStartPos + bidi_find(line, x, false);
       break;
     default: // FIND_INDEX, FIND_CURSOR_INDEX
-      *ret = lineStartPos + bidi_find(line, x - text_area.x + mHorizOffset,
+      *ret = lineStartPos + bidi_find(line, x - x_of_zero(),
                                       mode == FIND_CURSOR_INDEX);
   }
   return true;
@@ -820,7 +895,7 @@ bool Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos, int *x) con
       break;
     }
   }
-  *x = int(d);
+  *x = int(floor(d)); // as bidi_draw() rounds, also left of zero
   return true;
 }
 
@@ -831,6 +906,7 @@ int Fl_Text_Display::cursor_x_from_zero(int lineStartPos, int pos) const {
   if (bidi_line_bounds(lineStartPos, &start, &end) &&
       bidi_x(lineStartPos, line_end(lineStartPos, true) - lineStartPos, pos, &x))
     return x;
-  return handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos - lineStartPos,
-                      0, 0, 0, 0, 0, INT_MAX);
+  int zero = mParagraphRTL ? fltk_line_zero(lineStartPos, line_end(lineStartPos, true) - lineStartPos) : 0;
+  return zero + handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos - lineStartPos,
+                             0, 0, 0, 0, 0, INT_MAX);
 }
