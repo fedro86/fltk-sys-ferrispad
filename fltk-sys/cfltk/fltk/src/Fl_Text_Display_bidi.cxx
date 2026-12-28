@@ -25,8 +25,8 @@
 //     line, and returns those of the visual line as runs in logical order.
 //     bidi_check_runs() trusts nothing in them: a line with bad runs is
 //     drawn by FLTK's own path.
-//  4. bidi_new_line() cuts the runs into pieces (one font and color, and tabs
-//     and the spaces at a run's edges on their own), measures them, puts
+//  4. bidi_new_line() cuts the runs into pieces (one font and color, and tabs,
+//     bidi controls and the spaces at a run's edges on their own), measures them, puts
 //     them in visual order (rule L2) and gives each its x.
 //     A piece is measured whole, as it is drawn. A place inside it is found
 //     by bidi_advance(), which measures a part of its text so that every
@@ -65,6 +65,17 @@
 // make of the piece alone. A selection inside a piece does not cut it: the
 // piece is drawn whole, clipped to each part (as FLTK does for STR #2531),
 // so Arabic letters keep joining across the selection's edge.
+//
+// The bidi controls
+// -----------------
+// The 12 characters that only change directions (U+202A..U+202E,
+// U+2066..U+2069, U+200E, U+200F, U+061C) have no shape in any font. Here each
+// is a piece of its own, one character wide to the cursor, and
+// bidi_draw_sign() draws it: its name in a box, or a small flag for the three
+// marks. So a line with one of them is laid out here, whatever its script.
+// A line over the limits stays on FLTK's own path. There the platform puts each
+// stretch of text in order, and no place inside it is known: bidi_named() writes
+// a sign into that text instead.
 //
 // The end of this file moves the cursor by screen order (Left, Right, and by
 // words), over the pieces of a layout.
@@ -114,14 +125,14 @@
 /* The highest bidi level there is (UAX #9, BD2: max_depth + 1). */
 #define BIDI_MAX_LEVEL 126
 
-enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB };
+enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB, BIDI_SIGN };
 
 /* Small, because a long line has thousands: 32 bytes. */
 struct Fl_Text_Display::Bidi_Piece {
   double x, w;                 // from zero
   int font, size;              // what its style meant when it was measured
   unsigned short start, end;   // bytes of the visual line, in logical order
-  unsigned char kind;          // BIDI_TEXT, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
+  unsigned char kind;          // BIDI_TEXT, BIDI_SPACES (U+0020 only), BIDI_TAB or BIDI_SIGN (one character)
   unsigned char level;         // bidi level; odd: right to left
   unsigned char style;         // the STYLE_LOOKUP_MASK part of its style
   int rtl() const { return level & 1; }
@@ -272,24 +283,121 @@ static int bidi_halfway(const char *s, int from, int to, int end) {
   return mid == from && next < to ? next : mid;
 }
 
-/* An explicit bidi control: U+202A..U+202E or U+2066..U+2069. */
-static bool bidi_is_control(const char *s, const char *end) {
-  if (end - s < 3 || s[0] != '\xE2') return false;
+/* The name of the bidi control that begins at s, or NULL when another character
+ does. *len gets its bytes. */
+static const char *bidi_control(const char *s, const char *end, int *len) {
+  static const char * const marks[] = { "LRM", "RLM" };
+  static const char * const embeddings[] = { "LRE", "RLE", "PDF", "LRO", "RLO" };
+  static const char * const isolates[] = { "LRI", "RLI", "FSI", "PDI" };
+  if (*s != '\xE2' && *s != '\xD8') return NULL;
+  if (*s == '\xD8') {
+    *len = 2;
+    return end - s >= 2 && s[1] == '\x9C' ? "ALM" : NULL; // U+061C
+  }
+  if (end - s < 3) return NULL;
+  *len = 3;
   unsigned char b = s[1], c = s[2];
-  return (b == 0x80 && c >= 0xAA && c <= 0xAE) || (b == 0x81 && c >= 0xA6 && c <= 0xA9);
+  if (b == 0x80 && c >= 0x8E && c <= 0x8F) return marks[c - 0x8E];
+  if (b == 0x80 && c >= 0xAA && c <= 0xAE) return embeddings[c - 0xAA];
+  if (b == 0x81 && c >= 0xA6 && c <= 0xA9) return isolates[c - 0xA6];
+  return NULL;
 }
 
-/* Copies n bytes of s to d without the explicit bidi controls, and returns
- the bytes written. The controls have done their work in the levels, and one
- of them would end or change the override around a piece. */
-static int bidi_copy(char *d, const char *s, int n) {
-  const char *end = s + n;
-  int out = 0;
-  while (s < end) {
-    if (bidi_is_control(s, end)) s += 3;
-    else d[out++] = *s++;
+/* LRM, RLM and ALM: ordinary in Arabic and Hebrew text, so their sign is small. */
+static bool bidi_is_direction_mark(const char *name) { return name[2] == 'M'; }
+
+/* The size of the name in a sign's box, for text of this size. */
+static int bidi_name_size(int size) { return max(8, (5 * size + 4) / 8); }
+
+/* The width of a mark's flag. */
+static int bidi_flag_width(int size) { return max(3, size / 4); }
+
+/* The width of a sign, with a pixel of room on each side, next to text of this
+ size. It depends on nothing else. */
+static int bidi_sign_width(const char *name, int size) {
+  if (bidi_is_direction_mark(name)) return bidi_flag_width(size) + max(1, size / 12) + 2;
+  fl_font(FL_HELVETICA_BOLD, bidi_name_size(size));
+  return (int)ceil(fl_width(name)) + 7; // the border and the room inside it, too
+}
+
+/* Draws the sign of a bidi control in the current color, for text of the current
+ font at x on this baseline. */
+static void bidi_draw_sign(const char *s, int n, int x, int baseline) {
+  int len;
+  const char *name = bidi_control(s, s + n, &len);
+  if (!name) return;
+  Fl_Font font = fl_font();
+  int size = fl_size(), w = bidi_sign_width(name, size) - 2;
+  int capitals = (7 * size + 5) / 10; // about their height
+  x++;
+  if (bidi_is_direction_mark(name)) {
+    // A stem with a flag at its top that points where the mark says; the
+    // Arabic one has a foot as well.
+    int flag = bidi_flag_width(size), stem = w - flag;
+    bool left = name[0] != 'L';
+    int top = baseline - capitals;
+    fl_rectf(left ? x + flag : x, top, stem, capitals);
+    for (int i = 0; i < flag; i++) // a triangle of whole pixels
+      fl_rectf(left ? x + flag - 1 - i : x + stem + i, top + i, 1, max(1, 2 * (flag - i) - 1));
+    if (name[0] == 'A') fl_rectf(x, baseline - stem, flag, stem);
+  } else {
+    int nameSize = bidi_name_size(size), h = (7 * nameSize + 5) / 10;
+    baseline -= (capitals - h) / 2;
+    fl_rect(x, baseline - h - 2, w, h + 4);
+    fl_font(FL_HELVETICA_BOLD, nameSize);
+    fl_draw(name, x + 2, baseline);
   }
-  return out;
+  fl_font(font, size);
+}
+
+/* The n bytes of s with a sign in letters at each bidi control, for FLTK's own
+ path: before one that begins a stretch of text and after one that ends it, so
+ that both stand outside it. Isolated, a sign has no part in the order of the text around
+ it. The caller frees it; *out gets its bytes. NULL: no memory. */
+static char *bidi_named(const char *s, int n, int *out) {
+  const char *end = s + n, *name;
+  int len, controls = 0;
+  for (const char *c = s; c < end; c++) if (bidi_control(c, end, &len)) controls++;
+  char *text = (char*)malloc(n + 13 * controls + 1), *d = text;
+  if (!text) return NULL;
+  while (s < end) {
+    if (!(name = bidi_control(s, end, &len))) {
+      *d++ = *s++;
+      continue;
+    }
+    bool ends = name[0] == 'P'; // PDF, PDI
+    if (ends) { memcpy(d, s, len); d += len; }
+    d += sprintf(d, "\xE2\x81\xA6"); // LRI
+    if (!bidi_is_direction_mark(name)) d += sprintf(d, "\xC2\xAB%s\xC2\xBB", name); // in guillemets
+    else d += sprintf(d, "\xE2\x80%s", name[0] == 'L' ? "\xBA" : "\xB9"); // a single one
+    d += sprintf(d, "\xE2\x81\xA9"); // PDI
+    if (!ends) { memcpy(d, s, len); d += len; }
+    s += len;
+  }
+  *out = (int)(d - text);
+  return text;
+}
+
+/* The width and the drawing of text on FLTK's own path that has bidi controls. */
+static double bidi_named_width(const char *s, int n) {
+  char *text = bidi_named(s, n, &n);
+  double w = text ? fl_width(text, n) : 0;
+  free(text);
+  return w;
+}
+static void bidi_draw_named(const char *s, int n, int x, int y) {
+  char *text = bidi_named(s, n, &n);
+  if (text) fl_draw(text, n, x, y);
+  free(text);
+}
+
+/* The room a bidi control in the current font takes in a line that may have to be
+ wrapped: the wider one of its two signs. Which one is drawn depends on the whole line,
+ and an edit measures only the rows around it. */
+static double bidi_wrap_width(const char *s, int n) {
+  int len;
+  double named = bidi_named_width(s, n);
+  return max((int)ceil(named), bidi_sign_width(bidi_control(s, s + n, &len), fl_size()));
 }
 
 /* Whether the hook's runs (three ints each: first byte, byte after the last,
@@ -329,14 +437,14 @@ static void bidi_reorder(Fl_Text_Display::Bidi_Piece *p, int n) {
 }
 
 /* Whether the byte at pos, one of 0xD6 or more, begins a character that can
- make its line need the bidi layout: a right-to-left letter or mark, or one of
- RLM, RLE, RLO and RLI. By the blocks that Unicode keeps for right-to-left
+ make its line need the bidi layout: a right-to-left letter or mark, or a bidi
+ control. By the blocks that Unicode keeps for right-to-left
  scripts, assigned or not: U+0590..U+08FF, U+FB1D..U+FDFF, U+FE70..U+FEFF,
  U+10800..U+10FFF and U+1E800..U+1EFFF (a few neighbors get in too; the hook
  says no to them). So Chinese, Japanese, Korean and emoji lines do not pay
  for the hook. Not U+FE0F, which many emoji have: a line that gets in is also
  clicked and stepped through by the rules for right-to-left text. */
-static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
+static bool bidi_may_need_layout(const Fl_Text_Buffer *buffer, int pos, int length) {
   unsigned char c = buffer->byte_at(pos);
   if (c < 0xE0) return true; // U+0580..U+07FF
   if (c != 0xE0 && c != 0xE2 && c != 0xEF && c != 0xF0) return false;
@@ -344,8 +452,8 @@ static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
   unsigned char d = buffer->byte_at(pos + 1), e = buffer->byte_at(pos + 2);
   switch (c) {
     case 0xE0: return d <= 0xA3;                         // U+0800..U+08FF
-    case 0xE2: return (d == 0x80 && (e == 0x8F || e == 0xAB || e == 0xAE)) ||
-                      (d == 0x81 && e == 0xA7);          // RLM, RLE, RLO, RLI
+    case 0xE2: return (d == 0x80 && ((e >= 0x8E && e <= 0x8F) || (e >= 0xAA && e <= 0xAE))) ||
+                      (d == 0x81 && e >= 0xA6 && e <= 0xA9); // a bidi control
     case 0xEF: return d >= 0xAC && d <= 0xBB && d != 0xB8; // U+FB00..U+FEFF, less U+FE00..U+FE3F
     default:   return d == 0x90 || d == 0x9E;            // U+10000, U+1E000
   }
@@ -356,7 +464,7 @@ static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
  the positions of its first byte and of its newline (or of the text's end).
  Returns false when FLTK's own path draws that line: there is no hook, the
  line is longer than BIDI_MAX_LINE, or its paragraph is not right to left
- and no character in it can be right to left. It copies nothing
+ and no character in it can be right to left or is a bidi control. It copies nothing
  and reads at most about BIDI_MAX_LINE bytes each way.
  */
 bool Fl_Text_Display::bidi_line_bounds(int lineStartPos, int *start, int *end) const {
@@ -372,7 +480,7 @@ bool Fl_Text_Display::bidi_line_bounds(int lineStartPos, int *start, int *end) c
     unsigned char c = *mBuffer->address(e);
     if (c == '\n') break;
     if (e - s >= BIDI_MAX_LINE) return false;
-    if (c >= 0xD6 && !candidate) candidate = bidi_may_be_rtl(mBuffer, e, length);
+    if (c >= 0xD6 && !candidate) candidate = bidi_may_need_layout(mBuffer, e, length);
   }
   *start = s;
   *end = e;
@@ -403,7 +511,7 @@ bool Fl_Text_Display::bidi_is_current(const Bidi_Line &line, int logStart,
  The layout of the visual line of lineLen bytes at lineStartPos, from the
  cache or new. The cache owns it, and may free it at the next call. NULL when
  FLTK's own path draws the line: see bidi_line_bounds(), or the hook says that
- the line reads left to right (0 runs) or cannot be laid out, or its runs are
+ the line reads left to right without bidi controls (0 runs) or cannot be laid out, or its runs are
  bad or too many, or there is no memory for them (asked again next time).
  */
 Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int lineLen) const {
@@ -496,7 +604,8 @@ bool Fl_Text_Display::bidi_new_line(Bidi_Line &line) const {
 /* Cuts the checked runs (offsets into the logical line, where the visual line
  begins at byte start) into pieces, in logical order. */
 bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, int start) const {
-  const char *s = line.str;
+  const char *s = line.str, *lineEnd = s + line.len;
+  int len;
   for (int r = 0; r < n; r++) {
     int i = runs[3*r] - start, runEnd = runs[3*r+1] - start, level = runs[3*r+2];
     while (i < runEnd) {
@@ -506,10 +615,15 @@ bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, i
         i++;
         continue;
       }
+      if (bidi_control(s + i, lineEnd, &len)) {
+        if (!line.add(i, i + len, BIDI_SIGN, style, level)) return false;
+        i += len;
+        continue;
+      }
       int e = i;
       do {
         do e++; while (e < runEnd && bidi_is_continuation(s[e]));
-      } while (e < runEnd && s[e] != '\t' &&
+      } while (e < runEnd && s[e] != '\t' && !bidi_control(s + e, lineEnd, &len) &&
                !((position_style(line.startPos, line.vlineLen, e) ^ style) & STYLE_LOOKUP_MASK));
       int a = i, b = e; // the text between the spaces at its two ends
       while (a < e && s[a] == ' ') a++;
@@ -534,18 +648,23 @@ bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, i
  */
 void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
   const char *s = line.str;
-  int from = 0, to = 0; // the text of one font, without tabs, around piece k
+  int from = 0, to = 0; // the text of one font, without tabs and signs, around piece k
   for (int k = 0; k < line.nPieces; k++) {
     Bidi_Piece &p = line.pieces[k];
     string_width("", 0, p.style); // sets the style's font
     p.font = fl_font();
     p.size = fl_size();
     if (p.kind == BIDI_TAB) continue; // depends on its x
+    if (p.kind == BIDI_SIGN) {
+      int len;
+      p.w = bidi_sign_width(bidi_control(s + p.start, s + p.end, &len), p.size);
+      continue;
+    }
     if (p.start >= to) {
       from = p.start;
       for (int j = k; j < line.nPieces; j++) {
         const Bidi_Piece &q = line.pieces[j];
-        if (q.kind == BIDI_TAB || ((q.style ^ p.style) & STYLE_LOOKUP_MASK)) break;
+        if (q.kind == BIDI_TAB || q.kind == BIDI_SIGN || ((q.style ^ p.style) & STYLE_LOOKUP_MASK)) break;
         to = q.end;
       }
     }
@@ -557,13 +676,15 @@ void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
     while (a < p.start && bidi_is_continuation(s[a])) a++;
     int b = min(to, p.end + BIDI_SPACE_CONTEXT);
     while (b < to && bidi_is_continuation(s[b])) b++;
-    int n = bidi_copy(bidi_buf, s + a, b - a);
+    int n = b - a;
+    memcpy(bidi_buf, s + a, n);
     p.w = string_width(bidi_buf, n, p.style);
     // the same without the spaces; a non-joiner keeps the two sides apart
-    n = bidi_copy(bidi_buf, s + a, p.start - a);
+    n = p.start - a;
     memcpy(bidi_buf + n, "\xE2\x80\x8C", 3); // ZWNJ
     n += 3;
-    n += bidi_copy(bidi_buf + n, s + p.end, b - p.end);
+    memcpy(bidi_buf + n, s + p.end, b - p.end);
+    n += b - p.end;
     p.w -= string_width(bidi_buf, n, p.style);
     if (p.w < 0) p.w = 0;
   }
@@ -580,12 +701,9 @@ static bool bidi_joins(const char *s, const char *end) {
          (c >= 0x08A0 && c <= 0x08C9);
 }
 
-/* Whether c has no shape and no width of its own: a joiner, a non-joiner, a
- direction mark, an explicit bidi control. */
-static bool bidi_is_invisible(unsigned c) {
-  return (c >= 0x200C && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) ||
-         (c >= 0x2066 && c <= 0x2069);
-}
+/* Whether c has no shape and no width of its own: a non-joiner or a joiner. (A
+ bidi control has a sign.) */
+static bool bidi_is_invisible(unsigned c) { return c == 0x200C || c == 0x200D; }
 
 /* Whether c is a mark on the letter before it, or invisible. */
 static bool bidi_is_mark(unsigned c) {
@@ -625,22 +743,26 @@ static const char *bidi_skip_marks(const char *s, const char *end) {
  inside an override, and returns their number. Where that cuts a word of
  joined letters, a joiner keeps the letter at the cut in the form it has in
  the whole word: its final form can be much wider. So no cut is before a
- mark, only after it. The bytes gap..gapEnd, spaces, are left out; a
- non-joiner keeps their two sides apart. */
+ mark, only after it. (Not in Arabic text that an override turns to go from
+ left to right: there a joiner after the text changes its first letter.) The
+ bytes gap..gapEnd, spaces, are left out; a non-joiner keeps their two sides
+ apart. */
 static int bidi_override(Fl_Text_Display::Bidi_Line &line, const Fl_Text_Display::Bidi_Piece &p,
                          int from, int upTo, int gap, int gapEnd) {
   const char *end = line.str + p.end;
   memcpy(bidi_buf, p.rtl() ? "\xE2\x80\xAE" : "\xE2\x80\xAD", 3); // RLO, LRO
   int n = 3;
   if (gap < gapEnd) {
-    n += bidi_copy(bidi_buf + n, line.str + from, gap - from);
+    memcpy(bidi_buf + n, line.str + from, gap - from);
+    n += gap - from;
     memcpy(bidi_buf + n, "\xE2\x80\x8C", 3); // ZWNJ
     n += 3;
     from = gapEnd;
   }
-  n += bidi_copy(bidi_buf + n, line.str + from, upTo - from);
+  memcpy(bidi_buf + n, line.str + from, upTo - from);
+  n += upTo - from;
   if (n == 3) return 0;
-  if (upTo < p.end && bidi_joins(line.str + upTo, end)) {
+  if (p.rtl() && upTo < p.end && bidi_joins(line.str + upTo, end)) {
     memcpy(bidi_buf + n, "\xE2\x80\x8D", 3); // ZWJ
     n += 3;
   }
@@ -716,9 +838,14 @@ double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int u
     else if (!bidi_is_invisible(fl_utf8decode(gapEnd, end, &len))) break;
     gapEnd += len;
   }
+  // A joiner at its edges stays with the letter next to it, which has another
+  // form without it.
+  const char *rest = gapEnd;
+  while (gap < gapEnd && *gap != ' ') gap += fl_utf8len1(*gap);
+  while (gapEnd > gap && gapEnd[-1] != ' ') gapEnd = fl_utf8back(gapEnd - 1, gap, end);
   double spaces = 0;
   if (before + after) {
-    int next = (int)(bidi_skip_letter(signsOnly ? letter : gapEnd, end) - s);
+    int next = (int)(bidi_skip_letter(signsOnly ? letter : rest, end) - s);
     spaces = bidi_text_width(line, p, p.start, next, 0, 0) -
              bidi_text_width(line, p, p.start, next, (int)(gap - s), (int)(gapEnd - s));
     if (spaces < 0) spaces = 0;
@@ -773,7 +900,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
     int next = i + 1;
     if (p.kind == BIDI_TEXT)
       next = (int)(fl_utf8_next_composed_char(line.str + i, line.str + p.end) - line.str);
-    if (next <= i || next > p.end) next = p.end;
+    if (p.kind == BIDI_SIGN || next <= i || next > p.end) next = p.end;
     double after = bidi_advance(line, p, next);
     // A character has its left edge, and not its right one: in a piece that
     // reads right to left that is the far edge.
@@ -821,7 +948,7 @@ void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
         if (n == 0) continue;
         bool part = (a != p.start || b != p.end);
         if (part) fl_push_clip(xa, Y, xb - xa + 1, mMaxsize);
-        draw_string(style|pass|ON_BASELINE_MASK, left, Y, right, s, n);
+        draw_string(style|pass|(p.kind == BIDI_SIGN ? SIGN_MASK : ON_BASELINE_MASK), left, Y, right, s, n);
         if (part) fl_pop_clip();
       }
     }
