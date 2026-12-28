@@ -17,7 +17,8 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: lines with right-to-left text, and right-to-left paragraphs,
 // go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end; on
-// 2026-12-28: where directions meet, the cursor's side of its position.
+// 2026-12-28: a right-to-left paragraph scrolls horizontally from its right
+// edge, and where directions meet, the cursor's side of its position.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -1137,16 +1138,17 @@ int Fl_Text_Display::position_to_xy( int pos, int* X, int* Y ) const {
    the first empty line, don't try to get or scan the text  */
   lineStartPos = mLineStarts[visLineNum];
   if ( lineStartPos == -1 ) {
-    *X = text_area.x - mHorizOffset + (mParagraphRTL ? text_area.w : 0); // FerrisPad fork
+    *X = x_of_zero() + (mParagraphRTL ? text_area.w : 0); // FerrisPad fork
     return 1;
   }
   // FerrisPad fork: the bidi layout places the cursor in its own lines
   int bx;
   if (bidi_x(lineStartPos, vline_length(visLineNum), pos, &bx, pos == mCursorPos && mCursorAfter)) {
-    *X = text_area.x + bx - mHorizOffset;
+    *X = x_of_zero() + bx;
     return 1;
   }
-  *X = text_area.x + handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos-lineStartPos, 0, 0, 0, 0, 0, 0) - mHorizOffset;
+  *X = x_of_zero() + fltk_line_zero(lineStartPos, vline_length(visLineNum)) + // FerrisPad fork
+       handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos-lineStartPos, 0, 0, 0, 0, 0, 0);
   return 1;
 }
 
@@ -1305,10 +1307,14 @@ void Fl_Text_Display::display_insert() {
       return;   /* Give up, it's not worth it (but why does it fail?) */
     }
   }
-  if (X > text_area.x + text_area.w)
-    hOffset += X-(text_area.x + text_area.w);
-  else if (X < text_area.x)
-    hOffset += X-text_area.x;
+  // FerrisPad fork: what to show, from left to right: the cursor, and a word
+  // before it that goes against the paragraph (both X in left-to-right text)
+  int left = X, right = X, sign = mParagraphRTL ? -1 : 1;
+  bidi_typed_word(mCursorPos, &left, &right);
+  if (right > text_area.x + text_area.w)
+    hOffset += sign * (right-(text_area.x + text_area.w));
+  else if (left < text_area.x)
+    hOffset += sign * (left-text_area.x);
 
   /* Do the scroll */
   if (topLine != mTopLineNum || hOffset != mHorizOffset)
@@ -2121,13 +2127,27 @@ int Fl_Text_Display::handle_vline(
     cursor_pos = 1;
   }
 
+  // FerrisPad fork: where the line begins, from zero (0 for a left-to-right
+  // paragraph) and on screen
+  int zero = (mode==GET_WIDTH) ? 0 : fltk_line_zero(lineStartPos, lineLen);
+  int lineX = x_of_zero() + zero;
   if (mode==GET_WIDTH) {
     X = 0;
   } else if (mode==FIND_INDEX_FROM_ZERO) {
-    X = 0;
+    X = zero;
     mode = FIND_INDEX;
   } else {
-    X = text_area.x - mHorizOffset;
+    X = lineX;
+  }
+
+  // FerrisPad fork: tabs count from where the line begins, in X's terms. (In a
+  // left-to-right paragraph FLTK takes it on screen for FIND_INDEX_FROM_ZERO too.)
+  if (mParagraphRTL) lineX = X;
+
+  // FerrisPad fork: left of the line; find_x() takes a distance to the right
+  if (mParagraphRTL && mode==FIND_INDEX && rightClip<=X) {
+    free(lineStr);
+    return lineStartPos;
   }
 
   // In DRAW_LINE mode, the first iteration of the loop will draw all
@@ -2150,6 +2170,9 @@ int Fl_Text_Display::handle_vline(
       }
       return 0;
     }
+    // FerrisPad fork: scrolled, a right-to-left paragraph can begin further right
+    if (mode==DRAW_LINE && loop==1 && X > text_area.x)
+      draw_string( position_style(lineStartPos, lineLen, lineLen)|BG_ONLY_MASK, text_area.x, Y, X, 0, 0 );
     char currChar = 0, prevChar = 0;
     styleX = startX; startStyle = startIndex;
     // draw the line
@@ -2165,7 +2188,7 @@ int Fl_Text_Display::handle_vline(
         if (prevChar=='\t') {
           // draw a single Tab space
           double tab = col_to_x(mBuffer->tab_distance());
-          double xAbs = (mode==GET_WIDTH) ? startX : startX+mHorizOffset-text_area.x;
+          double xAbs = (mode==GET_WIDTH) ? startX : startX-lineX; // FerrisPad fork
           w = ((int(xAbs/tab)+1)*tab) - xAbs;
           styleX = startX+w; startStyle = i;
           if (mode==DRAW_LINE && loop==1)
@@ -2223,7 +2246,7 @@ int Fl_Text_Display::handle_vline(
     if (currChar=='\t') {
       // draw a single Tab space
       double tab = col_to_x(mBuffer->tab_distance());
-      double xAbs = (mode==GET_WIDTH) ? startX : startX+mHorizOffset-text_area.x;
+      double xAbs = (mode==GET_WIDTH) ? startX : startX-lineX; // FerrisPad fork
       w = ((int(xAbs/tab)+1)*tab) - xAbs;
       if (mode==DRAW_LINE && loop==1)
         draw_string( style|BG_ONLY_MASK, int(startX), Y, int(startX+w), 0, 0 );
@@ -2295,8 +2318,8 @@ int Fl_Text_Display::find_x(const char *s, int len, int style, int x) const {
   x = x<0 ? -x : x;     // STR #2788
 
   // TODO: use binary search which may be quicker.
-  int i = 0;
   int last_w = 0;       // STR #2788
+  int i = bidi_find_near(s, len, style, x, &last_w); // FerrisPad fork: 0 in a left-to-right paragraph
   while (i<len) {
     const char *next = fl_utf8_next_composed_char(s + i, s + len);
     int cl = next - (s+i);
@@ -3183,7 +3206,10 @@ void Fl_Text_Display::update_v_scrollbar() {
  */
 void Fl_Text_Display::update_h_scrollbar() {
   int sliderMax = max(longest_vline(), text_area.w + mHorizOffset);
-  mHScrollBar->value( mHorizOffset, text_area.w, 0, sliderMax );
+  // FerrisPad fork: the slider shows where the view is on screen, so it starts
+  // at the right end when the offset counts from there
+  int value = mParagraphRTL ? sliderMax - text_area.w - mHorizOffset : mHorizOffset;
+  mHScrollBar->value( value, text_area.w, 0, sliderMax );
 }
 
 
@@ -3200,8 +3226,10 @@ void Fl_Text_Display::v_scrollbar_cb(Fl_Scrollbar* b, Fl_Text_Display* textD) {
  \brief Callback for drag or valueChanged on horizontal scrollbar.
  */
 void Fl_Text_Display::h_scrollbar_cb(Fl_Scrollbar* b, Fl_Text_Display* textD) {
-  if (b->value() == textD->mHorizOffset) return;
-  textD->scroll(textD->mTopLineNum, b->value());
+  // FerrisPad fork: as in update_h_scrollbar()
+  int offset = textD->mParagraphRTL ? int(b->maximum()) - b->value() : b->value();
+  if (offset == textD->mHorizOffset) return;
+  textD->scroll(textD->mTopLineNum, offset);
 }
 
 
@@ -4167,13 +4195,14 @@ void fl_text_drag_me(int pos, Fl_Text_Display* d) {
 void Fl_Text_Display::scroll_timer_cb(void *user_data) {
   Fl_Text_Display *w = (Fl_Text_Display*)user_data;
   int pos;
+  int h_amount = w->mParagraphRTL ? -scroll_amount : scroll_amount; // FerrisPad fork
   switch (scroll_direction) {
     case 1: // mouse is to the right, scroll left
-      w->scroll(w->mTopLineNum, w->mHorizOffset + scroll_amount);
+      w->scroll(w->mTopLineNum, w->mHorizOffset + h_amount);
       pos = w->xy_to_position(w->text_area.x + w->text_area.w, scroll_y, CURSOR_POS);
       break;
     case 2: // mouse is to the left, scroll right
-      w->scroll(w->mTopLineNum, w->mHorizOffset + scroll_amount);
+      w->scroll(w->mTopLineNum, w->mHorizOffset + h_amount);
       pos = w->xy_to_position(w->text_area.x, scroll_y, CURSOR_POS);
       break;
     case 3: // mouse is above, scroll down
@@ -4333,7 +4362,7 @@ int Fl_Text_Display::handle(int event) {
         place_cursor(buffer()->primary_selection()->end(), true);
       else {
         insert_position(pos);
-        place_cursor_near(Fl::event_x() - text_area.x + mHorizOffset);
+        place_cursor_near(Fl::event_x() - x_of_zero());
       }
       show_insert_position();
       return 1;
@@ -4391,7 +4420,7 @@ int Fl_Text_Display::handle(int event) {
       }
       fl_text_drag_me(pos, this);
       if (dragType == DRAG_CHAR && !scroll_direction) // FerrisPad fork
-        place_cursor_near(X - text_area.x + mHorizOffset);
+        place_cursor_near(X - x_of_zero());
       return 1;
     }
 
@@ -4400,7 +4429,7 @@ int Fl_Text_Display::handle(int event) {
           buffer()->primary_selection()->includes(dragPos) && !(Fl::event_state()&FL_SHIFT) ) {
         buffer()->unselect(); // clicking in the selection: unselect and move cursor
         insert_position(dragPos);
-        place_cursor_near(Fl::event_x() - text_area.x + mHorizOffset); // FerrisPad fork
+        place_cursor_near(Fl::event_x() - x_of_zero()); // FerrisPad fork
         dragType = DRAG_CHAR;
         return 1;
       } else if (Fl::event_clicks() == DRAG_LINE && Fl::event_button() == FL_LEFT_MOUSE) {

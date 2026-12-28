@@ -62,44 +62,57 @@ it works:
   bidi levels of a line, as runs. The application computes them (FerrisPad uses the Rust
   [`unicode-bidi`](https://crates.io/crates/unicode-bidi) crate); no
   bidi library is added to the C++ side.
-- `paragraph_rtl()` sets a right-to-left paragraph.
+- `paragraph_rtl()` sets a right-to-left paragraph. It scrolls horizontally
+  from its right edge: `scroll()`'s offset counts from there, and the
+  scrollbar starts at its right end. For left-to-right paragraphs the offset
+  is what it was.
 - A line with no character that can be right to left, in a
   paragraph that is not right-to-left, never calls the hook and is drawn
   by FLTK's unchanged code.
 - The callback's runs are checked before they are used: a line with bad
   runs is drawn by FLTK's unchanged code. So is a line longer than
-  `BIDI_MAX_LINE` (16384 bytes), or one that changes direction or style too
-  often (`BIDI_MAX_PIECES`), since each piece costs time.
-- The last layouts are cached, at most 256 lines and 4 MB. A cached layout
-  is used only when the line's text, styles, fonts and width are the same as
-  when it was made, so it cannot be out of date.
+  `BIDI_MAX_LINE` (16384 bytes), or one that changes direction too often
+  (`BIDI_MAX_RUNS`), since each change costs time. A line's styles have no
+  part in this.
+- The last layouts are cached, at most 256 lines and 16 MB. A cached layout
+  is used only when what it was made from is the same as now: the line's text,
+  its styles, the number and size of their fonts, the tab stops, the paragraph's
+  direction and width, the graphics driver and its scale. Three things are not
+  compared. After two of them the application has to set the hook again, which
+  empties the cache: another answer of the hook for the same text, and another
+  font under a number that is in use (`Fl::set_font()`). The third is another
+  graphics driver at the same address, since a driver is known by its address.
+  Setting the hook again also gives the cache's memory back.
 - Left and Right, also with Shift and Ctrl, move the cursor by screen order in
   and next to right-to-left text. Where two directions meet, one position in
   the text has two places on screen: `mCursorAfter` remembers which one the
-  cursor is at, also after typing, Backspace and Delete. `move_left()`, `next_word()` and the other public functions
-  keep FLTK's order of the text.
-- A line end is never part of a composed character
+  cursor is at, also after typing, Backspace, Delete, Undo and Redo.
+  `move_left()`, `next_word()` and the other public functions keep FLTK's order
+  of the text.
+- A line end, a space or a tab is never part of a composed character
   (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
   FLTK a zero-width joiner next to a newline ties the two together, and the
-  text display then puts both lines in one row.
+  text display then puts both lines in one row. Next to a space it ties the
+  space to a letter, and in a line wrapped at that space the letter is drawn at
+  the end of the row, but `line_end()` leaves it out.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1579 / −28 lines (licence notices included):
+The patch touches 14 files, +1748 / −45 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1264, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +89 / −1 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +67 / −10 |
-| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +27 / −7 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1376, new |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +97 / −2 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +110 / −24 |
+| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +29 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +13 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +20 / −10 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
 | `fltk-sys/build/source.rs` | +10 |

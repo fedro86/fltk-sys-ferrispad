@@ -17,7 +17,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-28:
-// a line end is never part of a composed character.
+// a line end, a space or a tab is never part of a composed character.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -1407,9 +1407,11 @@ unsigned fl_utf8from_mb(char* dst, unsigned dstlen, const char* src, unsigned sr
   return Fl::system_driver()->utf8from_mb(dst, dstlen, src, srclen);
 }
 
-// FerrisPad fork: a line ends there whatever is next to it, so a joiner or a
-// variation selector at the end or at the start of a line ties nothing to it.
-static bool is_line_end(const char *p) { return *p == '\n' || *p == '\r'; }
+// FerrisPad fork: a joiner or a variation selector ties nothing to a line end,
+// a space or a tab. A line ends there whatever is next to it, and it is wrapped
+// there: a letter tied to the space would be drawn at the end of the row, but
+// line_end() leaves it out, and so would the arrow keys.
+static bool is_space(const char *p) { return *p == '\n' || *p == '\r' || *p == ' ' || *p == '\t'; }
 
 /**
  Returns pointer to beginning of character after given location in UTF8 string accounting for emoji sequences.
@@ -1425,7 +1427,7 @@ static bool is_line_end(const char *p) { return *p == '\n' || *p == '\r'; }
  */
 const char *fl_utf8_next_composed_char(const char *from, const char *end) {
   int skip = fl_utf8len(*from);
-  if (skip == -1 || is_line_end(from)) return from + 1; // FerrisPad fork: line end
+  if (skip == -1 || is_space(from)) return from + 1; // FerrisPad fork: a space is alone
   unsigned u;
   if (skip >= 4) {
     u = fl_utf8decode(from, end, NULL);
@@ -1448,7 +1450,7 @@ const char *fl_utf8_next_composed_char(const char *from, const char *end) {
     u = fl_utf8decode(from, end, NULL);
     if (u == 0x200D) { // zero-width joiner
       from += fl_utf8len(*from); // skip joiner
-      if (from >= end || is_line_end(from)) break; // FerrisPad fork: nothing to join
+      if (from >= end || is_space(from)) break; // FerrisPad fork: nothing to join
       from += fl_utf8len(*from); // skip joined codepoint
     } else if (u >= 0xFE00 && u <= 0xFE0F) { // a variation selector
       from += fl_utf8len(*from); // skip variation selector
@@ -1475,7 +1477,7 @@ const char *fl_utf8_previous_composed_char(const char *from, const char *begin) 
   if (from <= begin || l == -1) return from - 1;
   const char *keep = from + l;
   from = fl_utf8back(from - 1, begin, NULL);
-  if (is_line_end(from)) return from; // FerrisPad fork
+  if (is_space(from)) return from; // FerrisPad fork
   unsigned u = fl_utf8decode(from, keep, NULL);
   if (u >= 0x1F1E6 && u <= 0x1F1FF) { // a 1st regional indicator symbol can be a flag
     const char *previous = fl_utf8back(from - 1, begin, NULL);
@@ -1493,9 +1495,9 @@ const char *fl_utf8_previous_composed_char(const char *from, const char *begin) 
     } while (u >= 0xE0020 && u <= 0xE007E); // any series of "tag components"
   }
   while (from > begin) {
-    // FerrisPad fork: what begins a line has nothing before it to belong to
+    // FerrisPad fork: what begins a line or follows a space has nothing before it to belong to
     const char *before = fl_utf8back(from - 1, begin, NULL);
-    if (is_line_end(before)) return from;
+    if (is_space(before)) return from;
     u = fl_utf8decode(from, keep, NULL);
     if (u >= 0xFE00 && u <= 0xFE0F) { // a variation selector
       from = fl_utf8back(from - 1, begin, NULL);
@@ -1510,7 +1512,7 @@ const char *fl_utf8_previous_composed_char(const char *from, const char *begin) 
       u = fl_utf8decode(keep, from, NULL);
       if (u == 0x200D && keep > begin) { // zero-width joiner
         before = fl_utf8back(keep - 1, begin, NULL);
-        if (is_line_end(before)) return from; // FerrisPad fork: a joiner that begins the line
+        if (is_space(before)) return from; // FerrisPad fork: a joiner that begins the line or a word
         from = before;
         continue;
       }

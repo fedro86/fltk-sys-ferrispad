@@ -18,7 +18,8 @@
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: the declarations of the bidi hook, the paragraph direction
-// and the bidi layout; on 2026-12-28: the cursor by screen order.
+// and the bidi layout; on 2026-12-28: horizontal scrolling in a right-to-left
+// paragraph, and the cursor by screen order.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -558,6 +559,10 @@ protected:
   bool bidi_x(int lineStartPos, int lineLen, int pos, int *x, bool after = false) const;
   int bidi_place_x(Bidi_Line &line, const Bidi_Piece &p, int off) const;
   int cursor_x_from_zero(int lineStartPos, int pos) const;
+  int x_of_zero() const;
+  int fltk_line_zero(int lineStartPos, int lineLen) const;
+  int bidi_find_near(const char *s, int len, int style, int x, int *width) const;
+  void bidi_typed_word(int pos, int *left, int *right) const;
 
   // The cursor by screen order (FerrisPad fork): the same file, at its end.
   struct Bidi_Place;
@@ -689,7 +694,9 @@ protected:
   int mNeedAbsTopLineNum;       /* Externally settable flag to continue
                                  maintaining absTopLineNum even if
                                  it isn't needed for line # display */
-  int mHorizOffset;             /* Horizontal scroll pos. in pixels */
+  int mHorizOffset;             /* Horizontal scroll pos. in pixels, from the
+                                   edge where the paragraphs start: the right one
+                                   when they are right to left (FerrisPad fork) */
   int mTopLineNumHint;          /* Line number of top displayed line
                                  of file (first line of file is 1) */
   int mHorizOffsetHint;         /* Horizontal scroll pos. in pixels */
