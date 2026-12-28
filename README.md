@@ -89,6 +89,9 @@ it works:
   cursor is at, also after typing, Backspace, Delete, Undo and Redo.
   `move_left()`, `next_word()` and the other public functions keep FLTK's order
   of the text.
+- Up and Down keep their column in a right-to-left paragraph that is scrolled.
+  An x left of the text area is negative there, and FLTK takes a negative kept x
+  for none.
 - A line end, a space or a tab is never part of a composed character
   (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
   FLTK a zero-width joiner next to a newline ties the two together, and the
@@ -100,13 +103,13 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1748 / −45 lines (licence notices included):
+The patch touches 14 files, +1759 / −51 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1376, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +97 / −2 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +110 / −24 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +99 / −3 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +119 / −29 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +29 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |

@@ -658,7 +658,8 @@ protected:
                                  where to move the cursor, to reduce
                                  the number of redraw calls */
   int mCursorStyle;             /* One of enum cursorStyles above */
-  int mCursorPreferredXPos;     /* Pixel position for vert. cursor movement */
+  int mCursorPreferredXPos;     /* Pixel position for vert. cursor movement,
+                                   from zero, or INT_MIN: none (FerrisPad fork) */
   int mNVisibleLines;           /* # of visible (displayed) lines. This is
                                    also the size of the mLineStarts[] array. */
   int mNBufferLines;            /* # of newlines in the buffer, or number of

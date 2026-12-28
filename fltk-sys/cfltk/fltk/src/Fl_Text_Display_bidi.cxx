@@ -251,7 +251,7 @@ void Fl_Text_Display::paragraph_rtl(int rtl) {
   rtl = rtl ? 1 : 0;
   if (rtl == mParagraphRTL) return;
   mParagraphRTL = rtl;
-  mCursorPreferredXPos = -1;
+  mCursorPreferredXPos = NO_PREFERRED_X;
   display_needs_recalc();
   redraw();
 }
@@ -1268,7 +1268,7 @@ void Fl_Text_Display::place_cursor(int pos, bool after) {
   insert_position(pos);
   if ((mCursorAfter != 0) == after) return;
   mCursorAfter = after;
-  mCursorPreferredXPos = -1; // another place on screen: Up and Down go on from it
+  mCursorPreferredXPos = NO_PREFERRED_X; // another place on screen: Up and Down go on from it
   redisplay_range(mBuffer->prev_char_clipped(mCursorPos), mBuffer->next_char(mCursorPos));
 }
 

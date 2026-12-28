@@ -69,6 +69,10 @@
 
 #define NO_HINT -1
 
+// FerrisPad fork: no x is kept for Up and Down. FLTK has -1 here, but in a
+// right-to-left paragraph an x from zero is negative left of the text area.
+#define NO_PREFERRED_X INT_MIN
+
 /* Masks for text drawing methods.  These are or'd together to form an
  integer which describes what drawing calls to use to draw a string */
 #define FILL_MASK         0x0100
@@ -130,7 +134,7 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mCursorOldY = -100;
   mCursorToHint = NO_HINT;
   mCursorStyle = NORMAL_CURSOR;
-  mCursorPreferredXPos = -1;
+  mCursorPreferredXPos = NO_PREFERRED_X; // FerrisPad fork
   mNVisibleLines = VISIBLE_LINES_INIT;
   mNBufferLines = 0;
   mBuffer = NULL;
@@ -892,7 +896,7 @@ void Fl_Text_Display::insert_position( int newPos ) {
   if ( newPos > mBuffer->length() ) newPos = mBuffer->length();
 
   /* cursor movement cancels vertical cursor motion column */
-  mCursorPreferredXPos = -1;
+  mCursorPreferredXPos = NO_PREFERRED_X; // FerrisPad fork
 
   /* erase the cursor at its previous position */
   redisplay_range(buffer()->prev_char_clipped(mCursorPos), buffer()->next_char(mCursorPos));
@@ -1387,7 +1391,7 @@ int Fl_Text_Display::move_up() {
     return 0;
 
   /* Decide what column to move to, if there's a preferred column use that */
-  if (mCursorPreferredXPos >= 0)
+  if (mCursorPreferredXPos != NO_PREFERRED_X) // FerrisPad fork
     xPos = mCursorPreferredXPos;
   else
     xPos = cursor_x_from_zero(lineStartPos, mCursorPos); // FerrisPad fork
@@ -1429,7 +1433,7 @@ int Fl_Text_Display::move_down() {
     lineStartPos = line_start( mCursorPos );
     visLineNum = -1;
   }
-  if (mCursorPreferredXPos >= 0) {
+  if (mCursorPreferredXPos != NO_PREFERRED_X) { // FerrisPad fork
     xPos = mCursorPreferredXPos;
   } else {
     xPos = cursor_x_from_zero(lineStartPos, mCursorPos); // FerrisPad fork
@@ -1797,7 +1801,7 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
 
   /* buffer modification cancels vertical cursor motion column */
   if ( nInserted != 0 || nDeleted != 0 ) {
-    textD->mCursorPreferredXPos = -1;
+    textD->mCursorPreferredXPos = NO_PREFERRED_X; // FerrisPad fork
     textD->mCursorAfter = 0; // FerrisPad fork
   }
 
