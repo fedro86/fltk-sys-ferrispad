@@ -18,7 +18,8 @@
 // and 2026-12-27: lines with right-to-left text, and right-to-left paragraphs,
 // go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end; on
 // 2026-12-28: a right-to-left paragraph scrolls horizontally from its right
-// edge, and where directions meet, the cursor's side of its position.
+// edge, and where directions meet, the cursor's side of its position; there, a
+// press drags text only from a place drawn as selected.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -4341,7 +4342,8 @@ int Fl_Text_Display::handle(int event) {
       dragging = 1;
       int pos = xy_to_position(Fl::event_x(), Fl::event_y(), CURSOR_POS);
       dragPos = pos;
-      if (buffer()->primary_selection()->includes(pos)) {
+      if (buffer()->primary_selection()->includes(pos) &&
+          bidi_on_selection(Fl::event_x(), Fl::event_y())) { // FerrisPad fork
         dragType = DRAG_START_DND;
         return 1;
       }

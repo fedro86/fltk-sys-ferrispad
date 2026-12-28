@@ -889,6 +889,30 @@ void Fl_Text_Display::bidi_typed_word(int pos, int *left, int *right) const {
   }
 }
 
+/* Whether what is drawn at X, Y is selected, for a press at a position that is.
+ That position is the nearest one, and here it can be far from the pointer: past
+ the edge of a line it is that edge, which can be the start of its first word.
+ There the background is the line end's. In a left-to-right paragraph a line
+ on FLTK's own path needs no more than the position. */
+bool Fl_Text_Display::bidi_on_selection(int X, int Y) const {
+  int visLine = min(max((Y - text_area.y) / mMaxsize, 0), mNVisibleLines - 1);
+  int start = mLineStarts[visLine], len = vline_length(visLine);
+  const Bidi_Line *line = (start == -1) ? NULL : bidi_layout(start, len);
+  if (start == -1 || (!line && !mParagraphRTL)) return true;
+  double left = 0, right = 0; // from zero; an empty line has no text
+  if (!line) {
+    left = fltk_line_zero(start, len);
+    right = left + measure_vline(visLine);
+  } else if (line->nPieces) {
+    const Bidi_Piece &last = line->pieces[line->nPieces - 1];
+    left = line->pieces[0].x;
+    right = last.x + last.w;
+  }
+  int x = X - x_of_zero();
+  int at = (x >= left && x < right) ? xy_to_position(X, Y, CHARACTER_POS) : start + len;
+  return mBuffer->primary_selection()->includes(at) != 0;
+}
+
 /* handle_vline() for a line that is laid out here, or false for a line on
  FLTK's own path. x is what handle_vline() gets as rightClip. */
 bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
