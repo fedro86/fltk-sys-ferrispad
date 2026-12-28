@@ -11,123 +11,274 @@
 //
 // All rows of a text display have one height, mMaxsize: what its fonts need. On
 // Linux most of them have no Arabic letters. Pango takes those from another
-// font, whose letters and dots reach lower than the row: the next one cut them.
-// So a display whose buffer holds an Arabic letter gets higher rows. The room is
-// what the letters' ink needs (Fl_Graphics_Driver::arabic_ink()), above and below
-// what was there, and more of it when the buffer has vowel marks. With such rows
-// all text is drawn on one baseline (draw_string()). Without an Arabic letter
-// nothing changes.
+// font, whose letters, dots and vowel marks reach lower or higher than the row:
+// the next one cut them. So:
 //
-// mArabic says what the buffer holds. It is kept up to date from the text that is
-// inserted and deleted. Only deleting an Arabic letter looks through the buffer,
-// up to the next one.
+//   The rows are as high as the letters in the buffer need, each one measured
+//   with its own vowel marks.
+//
+// All letters share a least height, that of some words, since a Nastaliq font
+// draws a long word like stairs. With such rows all text is drawn on one
+// baseline (draw_string()). Without an Arabic letter nothing changes.
+//
+// The display counts how often each letter occurs, by the form it takes in its
+// word and by its marks. An edit changes the counts of the word it is in, so it
+// never looks through the buffer.
+//
+// When the rows change by an edit, the cursor's row stays where it is on screen,
+// as near as whole rows allow.
 //
 
 #include <config.h>
 
-enum {
-  ARABIC_LETTERS = 1,  // a character of the Arabic script
-  ARABIC_MARKS = 2     // a vowel mark, above or below a letter
-};
-
 #if USE_PANGO
 
-/* Which of the two the character at s is, whose first byte is 0xD8 or more. */
-static int arabic_kind(const unsigned char *s) {
-  unsigned c;
-  if (s[0] <= 0xDD) c = ((s[0] & 0x1F) << 6) | (s[1] & 0x3F);
-  else if (s[0] == 0xE0 || s[0] == 0xEF) c = ((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
-  else return 0;
-  if ((c >= 0x0610 && c <= 0x061A) || (c >= 0x064B && c <= 0x065F) || c == 0x0670 ||
-      (c >= 0x06D6 && c <= 0x06ED) || (c >= 0x08CA && c <= 0x08FF))
-    return ARABIC_LETTERS | ARABIC_MARKS;
-  if ((c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F) || (c >= 0x0870 && c <= 0x08FF) ||
-      (c >= 0xFB50 && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC))
-    return ARABIC_LETTERS;
-  return 0;
+#include "Fl_Small_Map.H"
+
+/* A letter: its code, above it 2 bits for its form (joined to the one before,
+ to the one after), above those 12 bits for each of its first 3 marks. */
+typedef unsigned long long Arabic_Letter;
+
+struct Fl_Text_Display::Arabic {
+  Fl_Small_Map counts; // how often each letter occurs; 0 when it is gone
+  int letters;         // how many different ones do
+  Arabic() : letters(0) {}
+};
+
+/* More different letters than any language has. The rest of a file made to have
+ more is not measured. */
+static const int ARABIC_MAX_LETTERS = 4096;
+
+static bool arabic_is(unsigned c) {
+  return (c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F) || (c >= 0x0870 && c <= 0x08FF) ||
+         (c >= 0xFB50 && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC);
 }
 
-/* The kinds among the n bytes at s. Stops when it has found all of wanted. */
-static int arabic_kinds(const char *s, int n, int wanted) {
-  int found = 0;
-  for (const char *end = s + n; s < end; s++) {
-    if ((unsigned char)*s < 0xD8) continue;
-    unsigned char c[3] = { (unsigned char)s[0], 0, 0 };
-    if (s + 1 < end) c[1] = s[1];
-    if (s + 2 < end) c[2] = s[2];
-    found |= arabic_kind(c);
-    if ((found & wanted) == wanted) break;
-  }
-  return found;
+static bool arabic_is_mark(unsigned c) {
+  return (c >= 0x0610 && c <= 0x061A) || (c >= 0x064B && c <= 0x065F) || c == 0x0670 ||
+         (c >= 0x06D6 && c <= 0x06DC) || (c >= 0x06DF && c <= 0x06E4) || c == 0x06E7 || c == 0x06E8 ||
+         (c >= 0x06EA && c <= 0x06ED) || (c >= 0x0898 && c <= 0x089F) || (c >= 0x08CA && c <= 0x08FF);
 }
 
-/* The same for the bytes start..end of a buffer, whose gap can cut them in two
- (never inside a character). */
-static int arabic_kinds(const Fl_Text_Buffer *buffer, int start, int end, int wanted) {
-  int found = 0;
-  while (start < end && (found & wanted) != wanted) {
-    // as far as the text goes on in one piece
-    int n = end - start;
-    if (buffer->address(end - 1) != buffer->address(start) + (n - 1)) {
-      int low = 1, high = n; // the first low bytes are in one piece, high are not
-      while (high - low > 1) {
-        int mid = low + (high - low) / 2;
-        if (buffer->address(start + mid - 1) == buffer->address(start) + (mid - 1)) low = mid;
-        else high = mid;
+/* Whether a letter joins the ones next to it: 0 no, 1 the one before, 2 both. */
+static int arabic_joins(unsigned c) {
+  if (c < 0x0620 || c == 0x0621 || (c >= 0x0660 && c <= 0x066D) || c == 0x0674 || c == 0x06D4 ||
+      c == 0x06DD || c == 0x06DE || c == 0x06E9 || (c >= 0x06F0 && c <= 0x06F9) || c == 0x06FD ||
+      c == 0x06FE || c >= 0xFB50)
+    return 0;
+  if ((c >= 0x0622 && c <= 0x0625) || c == 0x0627 || c == 0x0629 || (c >= 0x062F && c <= 0x0632) ||
+      c == 0x0648 || (c >= 0x0671 && c <= 0x0677) || (c >= 0x0688 && c <= 0x0699) || c == 0x06C0 ||
+      (c >= 0x06C3 && c <= 0x06CB) || c == 0x06CD || c == 0x06CF || c == 0x06D2 || c == 0x06D3 ||
+      c == 0x06D5 || c == 0x06EE || c == 0x06EF || (c >= 0x0759 && c <= 0x075B) || c == 0x076B ||
+      c == 0x076C || c == 0x0771 || c == 0x0773 || c == 0x0774 || c == 0x0778 || c == 0x0779 ||
+      (c >= 0x0870 && c <= 0x0882) || (c >= 0x08AA && c <= 0x08AC) || c == 0x08AE || c == 0x08B1 ||
+      c == 0x08B2 || c == 0x08B9)
+    return 1;
+  return 2;
+}
+
+/* Adds step to the counts of the letters in a text that comes in pieces. The
+ text begins and ends between two words, and no piece ends inside a character. */
+class Arabic_Counter {
+  Fl_Small_Map &mCounts;
+  int &mLetters;
+  const int mStep;
+  unsigned mLetter;  // the last one, 0 for none; it counts when the next one is known
+  int mForm, mMarks;
+  Arabic_Letter mMarkBits;
+  void next(unsigned c) {
+    bool joined = c && mLetter && arabic_joins(mLetter) == 2 && arabic_joins(c);
+    if (mLetter) {
+      Arabic_Letter key = mLetter | (Arabic_Letter)(mForm | (joined ? 2 : 0)) << 16 | mMarkBits << 18;
+      int *count = mCounts.find(key);
+      if (!count && mStep > 0 && mCounts.used() < ARABIC_MAX_LETTERS) {
+        mCounts.add(key, 0);
+        count = mCounts.find(key);
       }
-      n = low;
+      if (count) {
+        int was = *count;
+        *count += mStep;
+        if (!was) mLetters++;
+        if (!*count) mLetters--;
+        if (!was || !*count) changed = true;
+      }
     }
-    found |= arabic_kinds(buffer->address(start), n, wanted & ~found);
-    start += n;
+    mLetter = c;
+    mForm = joined ? 1 : 0;
+    mMarks = 0;
+    mMarkBits = 0;
   }
-  return found;
+public:
+  bool changed;  // a letter came that was not there, or the last of its kind went
+  Arabic_Counter(Fl_Small_Map &counts, int &letters, int step)
+    : mCounts(counts), mLetters(letters), mStep(step), mLetter(0), mForm(0), mMarks(0), mMarkBits(0), changed(false) {}
+  void text(const char *s, int n) {
+    for (const char *end = s + n; s < end; s++) {
+      unsigned b = (unsigned char)*s;
+      if (b < 0xD8 && (!mLetter || (b & 0xC0) == 0x80)) continue;
+      unsigned c = 0;
+      if (b >= 0xD8 && b <= 0xDD && s + 1 < end)
+        c = (b & 0x1F) << 6 | (s[1] & 0x3F);
+      else if ((b == 0xE0 || b == 0xEF) && s + 2 < end)
+        c = (b & 0x0F) << 12 | (s[1] & 0x3F) << 6 | (s[2] & 0x3F);
+      if (!arabic_is(c)) {
+        if (mLetter) next(0);
+      } else if (mLetter && arabic_is_mark(c)) {
+        if (mMarks < 3) mMarkBits |= (Arabic_Letter)c << 12 * mMarks++;
+      } else
+        next(c);
+    }
+  }
+  /* The bytes start..end of a buffer, whose gap can cut them in two. */
+  void text(const Fl_Text_Buffer *buffer, int start, int end) {
+    while (start < end) {
+      // as far as the text goes on in one piece
+      int n = end - start;
+      if (buffer->address(end - 1) != buffer->address(start) + (n - 1)) {
+        int low = 1, high = n; // the first low bytes are in one piece, high are not
+        while (high - low > 1) {
+          int mid = low + (high - low) / 2;
+          if (buffer->address(start + mid - 1) == buffer->address(start) + (mid - 1)) low = mid;
+          else high = mid;
+        }
+        n = low;
+      }
+      text(buffer->address(start), n);
+      start += n;
+    }
+  }
+  void end() { next(0); }
+};
+
+/* A letter as text. A joiner next to it gives it its form. */
+static const char *arabic_text(Arabic_Letter letter, char *text) {
+  char *t = text;
+  if (letter >> 16 & 1) t += fl_utf8encode(0x200D, t);
+  t += fl_utf8encode((unsigned)(letter & 0xFFFF), t);
+  for (Arabic_Letter marks = letter >> 18; marks; marks >>= 12)
+    t += fl_utf8encode((unsigned)(marks & 0xFFF), t);
+  if (letter >> 17 & 1) t += fl_utf8encode(0x200D, t);
+  *t = 0;
+  return text;
 }
 
 #endif // USE_PANGO
 
-/* Which Arabic letters the rows have to hold. */
+/* Whether the rows have to hold Arabic letters. */
 int Fl_Text_Display::arabic_letters() const {
-  return mArabic | (mSameRows ? mSameRows->mArabic : 0);
+#if USE_PANGO
+  return mArabic || (mSameRows && mSameRows->mArabic);
+#else
+  return 0;
+#endif
 }
 
-/* Keeps mArabic up to date: nInserted bytes are new at pos, and deletedText is
- gone from there. */
-void Fl_Text_Display::arabic_modified(int pos, int nInserted, const char *deletedText) {
+/* Forgets the letters, when the buffer goes. */
+void Fl_Text_Display::arabic_clear() {
 #if USE_PANGO
-  int before = mArabic;
-  const int both = ARABIC_LETTERS | ARABIC_MARKS;
-  if (mArabic && deletedText) {
-    int gone = mArabic & arabic_kinds(deletedText, (int)strlen(deletedText), mArabic);
-    if (gone)
-      mArabic = (mArabic & ~gone) | arabic_kinds(mBuffer, 0, mBuffer->length(), gone);
+  if (mArabic && mSameRows) mSameRows->display_needs_recalc();
+  delete mArabic;
+#endif
+  mArabic = NULL;
+}
+
+/* Keeps the counts up to date: nInserted bytes are new at pos, and the nDeleted
+ bytes of deletedText are gone from there. */
+void Fl_Text_Display::arabic_modified(int pos, int nInserted, int nDeleted, const char *deletedText) {
+#if USE_PANGO
+  if ((!nInserted && !nDeleted) || mKeepRow < 0) return;
+  mKeepRow = 1;
+  // the word around the edit: a letter's form depends on the ones next to it
+  int start = pos, end = pos + nInserted;
+  while (start > 0 && arabic_is(mBuffer->char_at(mBuffer->prev_char(start)))) start = mBuffer->prev_char(start);
+  while (end < mBuffer->length() && arabic_is(mBuffer->char_at(end))) end = mBuffer->next_char(end);
+  bool had = mArabic != NULL;
+  if (!had) mArabic = new Arabic;
+  Arabic_Counter now(mArabic->counts, mArabic->letters, 1), before(mArabic->counts, mArabic->letters, -1);
+  now.text(mBuffer, start, end);
+  now.end();
+  if (had) {
+    before.text(mBuffer, start, pos);
+    if (deletedText) before.text(deletedText, nDeleted);
+    before.text(mBuffer, pos + nInserted, end);
+    before.end();
   }
-  if (mArabic != both && nInserted > 0)
-    mArabic |= arabic_kinds(mBuffer, pos, pos + nInserted, both & ~mArabic);
-  if (mArabic != before && mSameRows) mSameRows->display_needs_recalc();
+  if (!mArabic->letters) {
+    delete mArabic;
+    mArabic = NULL;
+  }
+  if ((now.changed || before.changed) && mSameRows) mSameRows->display_needs_recalc();
 #else
-  (void)pos; (void)nInserted; (void)deletedText;
+  (void)pos; (void)nInserted; (void)nDeleted; (void)deletedText;
 #endif
 }
 
 /* Adds the room to mMaxsize, for the display's fonts and their sizes. */
 void Fl_Text_Display::arabic_rows() {
   mRoomAbove = mRoomBelow = 0;
-  int letters = arabic_letters();
-  if (!letters) return;
+#if USE_PANGO
+  if (!arabic_letters()) return;
+  // The letters that reach lowest and highest, and long words.
+  static const char *words =
+    "\u064A \u0649 \u0645 \u062C \u062D \u0639 \u0642 \u0646 \u0686 \u0698 \u067E "
+    "\u0625\u0644\u064A \u0628\u064A \u062D\u062C \u0645\u0639 "
+    "\u0644\u0623 \u0622 \u0623 \u0637 \u0643 \u06AF \u0644\u0643 \u06AF\u0644 "
+    "\u0641\u0633\u064A\u0643\u0641\u064A\u0643\u0647\u0645 "
+    "\u0627\u0644\u0645\u0633\u062A\u0634\u0641\u064A\u0627\u062A "
+    "\u0627\u0644\u0645\u062A\u062E\u0635\u0635\u064A\u0646 \u0686\u06AF\u0648\u0646\u06AF\u06CC";
   Fl_Font font = fl_font();
   Fl_Fontsize size = fl_size();
   for (int i = -1; i < mNStyles; i++) {
-    if (i < 0) fl_font(textfont(), textsize());
-    else fl_font(mStyleTable[i].font, mStyleTable[i].size);
-    for (int marks = 0; marks <= (letters & ARABIC_MARKS ? 1 : 0); marks++) {
-      int above, below;
-      fl_graphics_driver->arabic_ink(marks != 0, above, below);
-      mRoomAbove = max(mRoomAbove, above - (mMaxsize - fl_descent()));
-      mRoomBelow = max(mRoomBelow, below - fl_descent());
+    Fl_Font f = i < 0 ? textfont() : mStyleTable[i].font;
+    Fl_Fontsize s = i < 0 ? textsize() : mStyleTable[i].size;
+    bool known = i >= 0 && f == textfont() && s == textsize();
+    for (int k = 0; k < i && !known; k++) known = f == mStyleTable[k].font && s == mStyleTable[k].size;
+    if (known) continue;
+    fl_font(f, s);
+    int above, below;
+    fl_graphics_driver->text_ink(words, above, below);
+    const Fl_Text_Display *displays[2] = { this, mSameRows };
+    for (int d = 0; d < 2; d++) {
+      if (!displays[d] || !displays[d]->mArabic) continue;
+      const Fl_Small_Map &counts = displays[d]->mArabic->counts;
+      for (int l = 0; l < counts.size(); l++) {
+        if (!counts.entry(l).value) continue;
+        char text[32];
+        int a, b;
+        fl_graphics_driver->text_ink(arabic_text(counts.entry(l).key, text), a, b);
+        above = max(above, a);
+        below = max(below, b);
+      }
     }
+    mRoomAbove = max(mRoomAbove, above - (mMaxsize - fl_descent()));
+    mRoomBelow = max(mRoomBelow, below - fl_descent());
   }
   fl_font(font, size);
   mMaxsize += mRoomAbove + mRoomBelow;
+#endif
+}
+
+/* The cursor's row on screen, before the rows can change, or -1 when it is out of
+ view or no edit came. */
+int Fl_Text_Display::arabic_cursor_row() {
+  bool edited = mKeepRow != 0;
+  mKeepRow = 0;
+  // The other one was edited: it comes first, and says what both show.
+  if (mSameRows && mSameRows->mKeepRow) mSameRows->recalc_display();
+  int row;
+  return edited && mTopLineNumHint == mTopLineNum && position_to_line(mCursorPos, &row) ? row : -1;
+}
+
+/* Puts that row back where it was on screen, when the rows are not rowHeight high
+ any more. */
+void Fl_Text_Display::arabic_keep_row(int row, int rowHeight) {
+  if (row < 0 || rowHeight == mMaxsize) return;
+  // What rounding to a row leaves out does not add up over the next changes.
+  if (row * rowHeight != mKeptY) mWantedY = row * rowHeight;
+  int newRow = (mWantedY + mMaxsize / 2) / mMaxsize;
+  scroll_(mTopLineNum + row - newRow, mHorizOffset);
+  mKeptY = position_to_line(mCursorPos, &newRow) ? newRow * mMaxsize : -1;
+  if (mSameRows) mSameRows->scroll(mTopLineNum, mSameRows->mHorizOffsetHint);
 }
 
 void Fl_Text_Display::same_rows_as(Fl_Text_Display *other) {

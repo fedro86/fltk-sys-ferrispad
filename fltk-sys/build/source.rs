@@ -18,6 +18,7 @@ pub fn build(manifest_dir: &Path, target_triple: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display_bidi.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display_arabic.cxx");
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Small_Map.H");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Editor.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/FL/Fl_Text_Display.H");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Graphics_Driver.cxx");

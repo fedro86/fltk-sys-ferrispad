@@ -164,7 +164,9 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mColumnScale = 0;
   mCursor_color = FL_FOREGROUND_COLOR;
   mParagraphRTL = 0;            // FerrisPad fork
-  mArabic = mRoomAbove = mRoomBelow = 0; // FerrisPad fork
+  mArabic = NULL;               // FerrisPad fork
+  mRoomAbove = mRoomBelow = mKeepRow = 0; // FerrisPad fork
+  mKeptY = mWantedY = -1;       // FerrisPad fork
   mSameRows = NULL;             // FerrisPad fork
 
   mHScrollBar = new Fl_Scrollbar(0,0,1,1);
@@ -227,6 +229,7 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
 
 Fl_Text_Display::~Fl_Text_Display() {
   same_rows_as(NULL); // FerrisPad fork
+  arabic_clear(); // FerrisPad fork
   if (scroll_direction) {
     Fl::remove_timeout(scroll_timer_cb, this);
     scroll_direction = 0;
@@ -386,7 +389,8 @@ void Fl_Text_Display::buffer( Fl_Text_Buffer *buf ) {
    of the display and remove our callback from it */
   if ( buf == mBuffer) return;
   if ( mBuffer != 0 ) {
-    mArabic = 0; // FerrisPad fork: nothing of the old buffer stays
+    arabic_clear(); // FerrisPad fork: nothing of the old buffer stays,
+    mKeepRow = -1;  // so there is nothing to count down
     // we must provide a copy of the buffer that we are deleting!
     char *deletedText = mBuffer->text();
     buffer_modified_cb( 0, 0, mBuffer->length(), 0, deletedText, this );
@@ -404,8 +408,10 @@ void Fl_Text_Display::buffer( Fl_Text_Buffer *buf ) {
     mBuffer->add_predelete_callback( buffer_predelete_cb, this );
 
     /* Update the display */
+    mKeepRow = 0; // FerrisPad fork
     buffer_modified_cb( 0, buf->length(), 0, 0, 0, this );
   }
+  mKeepRow = 0; // FerrisPad fork: no edit
 
   /* Resize the widget to update the screen... */
   display_needs_recalc(); // resize(x(), y(), w(), h());
@@ -544,6 +550,7 @@ void Fl_Text_Display::recalc_display() {
   text_area.w = W - LEFT_MARGIN - RIGHT_MARGIN - mLineNumWidth;
   text_area.h = H - TOP_MARGIN - BOTTOM_MARGIN;
 
+  int cursorRow = arabic_cursor_row(), rowHeight = mMaxsize; // FerrisPad fork
   // Find the new maximum font height for this text display
   int i;
   for (i = 0, mMaxsize = fl_height(textfont(), textsize()); i < mNStyles; i++)
@@ -717,6 +724,7 @@ void Fl_Text_Display::recalc_display() {
   // user request to change viewport
   if (mTopLineNumHint != mTopLineNum || mHorizOffsetHint != mHorizOffset)
     scroll_(mTopLineNumHint, mHorizOffsetHint);
+  arabic_keep_row(cursorRow, rowHeight); // FerrisPad fork
 
   // everything will fit in the viewport
   if ((mNBufferLines+1 < mNVisibleLines) || (mBuffer == NULL) || (mBuffer->length() == 0)) {
@@ -1797,7 +1805,7 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
   /* buffer modification cancels vertical cursor motion column */
   if ( nInserted != 0 || nDeleted != 0 )
     textD->mCursorPreferredXPos = -1;
-  textD->arabic_modified(pos, nInserted, deletedText); // FerrisPad fork
+  textD->arabic_modified(pos, nInserted, nDeleted, deletedText); // FerrisPad fork
 
   /* Count the number of lines inserted and deleted, and in the case
    of continuous wrap mode, how much has changed */

@@ -571,8 +571,11 @@ protected:
   // Rows with room for Arabic letters (FerrisPad fork): see
   // src/Fl_Text_Display_arabic.cxx.
   int arabic_letters() const;
-  void arabic_modified(int pos, int nInserted, const char *deletedText);
+  void arabic_clear();
+  void arabic_modified(int pos, int nInserted, int nDeleted, const char *deletedText);
   void arabic_rows();
+  int arabic_cursor_row();
+  void arabic_keep_row(int row, int rowHeight);
 
   int handle_rmb(int readonly);
 
@@ -751,8 +754,12 @@ protected:
   int mParagraphRTL;
 
   // Rows with room for Arabic letters (FerrisPad fork).
-  int mArabic;                  /* which ones the buffer has: ARABIC_... bits */
+  struct Arabic;
+  Arabic *mArabic;              /* the letters the buffer has, NULL for none */
   int mRoomAbove, mRoomBelow;   /* the part of mMaxsize that is there for them */
+  int mKeepRow;                 /* an edit came: the cursor's row stays in place;
+                                   -1 while the buffer goes */
+  int mKeptY, mWantedY;         /* where that row is, and where it was at first */
   Fl_Text_Display *mSameRows;   /* see same_rows_as() */
 };
 
