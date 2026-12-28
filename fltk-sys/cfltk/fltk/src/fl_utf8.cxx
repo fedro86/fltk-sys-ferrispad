@@ -15,6 +15,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-28:
+// a line end, a space or a tab is never part of a composed character.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 #include <FL/Fl.H>
 #include "Fl_System_Driver.H"
@@ -1400,6 +1407,12 @@ unsigned fl_utf8from_mb(char* dst, unsigned dstlen, const char* src, unsigned sr
   return Fl::system_driver()->utf8from_mb(dst, dstlen, src, srclen);
 }
 
+// FerrisPad fork: a joiner or a variation selector ties nothing to a line end,
+// a space or a tab. A line ends there whatever is next to it, and it is wrapped
+// there: a letter tied to the space would be drawn at the end of the row, but
+// line_end() leaves it out, and so would the arrow keys.
+static bool is_space(const char *p) { return *p == '\n' || *p == '\r' || *p == ' ' || *p == '\t'; }
+
 /**
  Returns pointer to beginning of character after given location in UTF8 string accounting for emoji sequences.
  Unicode encodes some emojis (examples: 👩‍✈️ "woman pilot", 🇸🇲 "San Marino flag", 9️⃣ "keycap 9")
@@ -1414,7 +1427,7 @@ unsigned fl_utf8from_mb(char* dst, unsigned dstlen, const char* src, unsigned sr
  */
 const char *fl_utf8_next_composed_char(const char *from, const char *end) {
   int skip = fl_utf8len(*from);
-  if (skip == -1) return from + 1;
+  if (skip == -1 || is_space(from)) return from + 1; // FerrisPad fork: a space is alone
   unsigned u;
   if (skip >= 4) {
     u = fl_utf8decode(from, end, NULL);
@@ -1437,6 +1450,7 @@ const char *fl_utf8_next_composed_char(const char *from, const char *end) {
     u = fl_utf8decode(from, end, NULL);
     if (u == 0x200D) { // zero-width joiner
       from += fl_utf8len(*from); // skip joiner
+      if (from >= end || is_space(from)) break; // FerrisPad fork: nothing to join
       from += fl_utf8len(*from); // skip joined codepoint
     } else if (u >= 0xFE00 && u <= 0xFE0F) { // a variation selector
       from += fl_utf8len(*from); // skip variation selector
@@ -1447,6 +1461,30 @@ const char *fl_utf8_next_composed_char(const char *from, const char *end) {
     } else break;
   }
   return from;
+}
+
+
+// FerrisPad fork: the start of the flag whose last codepoint begins at last, or
+// NULL when no whole flag ends there. As fl_utf8_next_composed_char() has it, a
+// flag ends with its last codepoint: a joiner or a variation selector after it
+// is not part of it. Reads nothing before begin.
+static const char *flag_start(const char *last, const char *begin) {
+  unsigned u = fl_utf8decode(last, last + fl_utf8len1(*last), NULL);
+  const char *previous = last;
+  if (u >= 0x1F1E6 && u <= 0x1F1FF && last > begin) { // two regional indicator symbols
+    previous = fl_utf8back(last - 1, begin, NULL);
+    u = fl_utf8decode(previous, last, NULL);
+    if (u >= 0x1F1E6 && u <= 0x1F1FF) return previous;
+  } else if (u == 0xE007F) { // ends with "cancel tag"
+    do {
+      if (previous <= begin) return NULL;
+      const char *next = previous;
+      previous = fl_utf8back(previous - 1, begin, NULL);
+      u = fl_utf8decode(previous, next, NULL);
+      if (u == 0x1F3F4) return previous; // “waving black flag” starts subdivision flags
+    } while (u >= 0xE0020 && u <= 0xE007E); // any series of "tag components"
+  }
+  return NULL;
 }
 
 
@@ -1463,23 +1501,15 @@ const char *fl_utf8_previous_composed_char(const char *from, const char *begin) 
   if (from <= begin || l == -1) return from - 1;
   const char *keep = from + l;
   from = fl_utf8back(from - 1, begin, NULL);
-  unsigned u = fl_utf8decode(from, keep, NULL);
-  if (u >= 0x1F1E6 && u <= 0x1F1FF) { // a 1st regional indicator symbol can be a flag
-    const char *previous = fl_utf8back(from - 1, begin, NULL);
-    u = fl_utf8decode(previous, keep, NULL);
-    if (u >= 0x1F1E6 && u <= 0x1F1FF) { // a 2nd Regional indicator symbol gives a flag
-      return previous;
-    }
-  } else if (u == 0xE007F) { // ends with "cancel tag"
-    const char *previous = from;
-    do {
-      if (previous <= begin) return begin;
-      previous = fl_utf8back(previous - 1, begin, NULL);
-      u = fl_utf8decode(previous, keep, NULL);
-      if (u == 0x1F3F4) return previous; // “waving black flag” starts subdivision flags
-    } while (u >= 0xE0020 && u <= 0xE007E); // any series of "tag components"
-  }
-  while (from >= begin) {
+  if (is_space(from)) return from; // FerrisPad fork
+  // FerrisPad fork: the search for a flag is in flag_start(), as it is needed twice
+  const char *flag = flag_start(from, begin);
+  if (flag) return flag;
+  unsigned u;
+  while (from > begin) {
+    // FerrisPad fork: what begins a line or follows a space or a flag has nothing before it to belong to
+    const char *before = fl_utf8back(from - 1, begin, NULL);
+    if (is_space(before) || flag_start(before, begin)) return from;
     u = fl_utf8decode(from, keep, NULL);
     if (u >= 0xFE00 && u <= 0xFE0F) { // a variation selector
       from = fl_utf8back(from - 1, begin, NULL);
@@ -1487,15 +1517,20 @@ const char *fl_utf8_previous_composed_char(const char *from, const char *begin) 
       from = fl_utf8back(from - 1, begin, NULL);
     } else if (u == 0x20E3) { // combining enclosing keycap
       from = fl_utf8back(from - 1, begin, NULL);
-    } else if (from > begin) {
-      keep = fl_utf8back(from - 1, begin, NULL);
+    } else if (u == 0x200D) { // FerrisPad fork: a joiner with nothing after it, as the next one has it
+      from = before;
+    } else {
+      keep = before;
       u = fl_utf8decode(keep, from, NULL);
-      if (u == 0x200D) { // zero-width joiner
-        from = fl_utf8back(keep - 1, begin, NULL);
+      if (u == 0x200D && keep > begin) { // zero-width joiner
+        before = fl_utf8back(keep - 1, begin, NULL);
+        // FerrisPad fork: a joiner that begins the line or a word, or follows a flag
+        if (is_space(before) || flag_start(before, begin)) return from;
+        from = before;
         continue;
       }
       return from;
-    } else break;
+    }
   }
   return from;
 }

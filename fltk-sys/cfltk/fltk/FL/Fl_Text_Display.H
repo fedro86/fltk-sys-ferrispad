@@ -19,7 +19,7 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: the declarations of the bidi hook, the paragraph direction
 // and the bidi layout; on 2026-12-28: horizontal scrolling in a right-to-left
-// paragraph, and rows with room for Arabic letters.
+// paragraph, the cursor by screen order, and rows with room for Arabic letters.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -561,7 +561,8 @@ protected:
   int bidi_find(Bidi_Line &line, double x, bool cursor) const;
   void bidi_draw(Bidi_Line &line, int Y) const;
   bool bidi_handle_vline(int mode, int lineStartPos, int lineLen, int Y, int x, int *ret) const;
-  bool bidi_x(int lineStartPos, int lineLen, int pos, int *x) const;
+  bool bidi_x(int lineStartPos, int lineLen, int pos, int *x, bool after = false) const;
+  int bidi_place_x(Bidi_Line &line, const Bidi_Piece &p, int off) const;
   int cursor_x_from_zero(int lineStartPos, int pos) const;
   int x_of_zero() const;
   int fltk_line_zero(int lineStartPos, int lineLen) const;
@@ -576,6 +577,25 @@ protected:
   void arabic_rows();
   int arabic_cursor_row();
   void arabic_keep_row(int row, int rowHeight);
+
+  // The cursor by screen order (FerrisPad fork): the same file, at its end.
+  struct Bidi_Place;
+  int move_on_screen(int dir, bool word);
+  void place_cursor(int pos, bool after);
+  void place_cursor_near(int x);
+  void delete_selection(bool stay);
+  int move_in_text(int from, bool forward, bool word);
+  bool ends_on_the_left(int start, int end) const;
+  int row_of(int pos, int *len) const;
+  bool row_is_cut(int start, int len) const;
+  int line_direction(int pos, int *start, int *end) const;
+  bool line_goes_left(int pos, bool *neutral = 0) const;
+  bool bidi_between(int from, int to) const;
+  int line_x(Bidi_Line *line, const Bidi_Place &at) const;
+  bool at_word(const Bidi_Line *line, Bidi_Place &at) const;
+  bool step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir) const;
+  void row_edge(const Bidi_Line *line, Bidi_Place &at, int dir) const;
+  int next_row(Bidi_Place &at, int dir, int *inward, bool *turned);
 
   int handle_rmb(int readonly);
 
@@ -652,7 +672,8 @@ protected:
                                  where to move the cursor, to reduce
                                  the number of redraw calls */
   int mCursorStyle;             /* One of enum cursorStyles above */
-  int mCursorPreferredXPos;     /* Pixel position for vert. cursor movement */
+  int mCursorPreferredXPos;     /* Pixel position for vert. cursor movement,
+                                   from zero, or INT_MIN: none (FerrisPad fork) */
   int mNVisibleLines;           /* # of visible (displayed) lines. This is
                                    also the size of the mLineStarts[] array. */
   int mNBufferLines;            /* # of newlines in the buffer, or number of
@@ -761,6 +782,11 @@ protected:
                                    -1 while the buffer goes */
   int mKeptY, mWantedY;         /* where that row is, and where it was at first */
   Fl_Text_Display *mSameRows;   /* see same_rows_as() */
+
+  // Where directions meet, a position has two places on screen (FerrisPad
+  // fork): nonzero, the cursor stands at the end of the character before
+  // mCursorPos, and not at the start of the one after it.
+  int mCursorAfter;
 };
 
 #endif

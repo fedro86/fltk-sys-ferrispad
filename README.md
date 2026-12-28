@@ -53,9 +53,9 @@ commits change no code.
 
 ## What the patch changes
 
-`Fl_Text_Display` (and `Fl_Text_Editor`'s Left/Right keys) can lay out a
-line with right-to-left text, and a right-to-left paragraph. The layout is
-in one file of its own, `src/Fl_Text_Display_bidi.cxx`, whose head says how
+`Fl_Text_Display` can lay out a line with right-to-left text, and a
+right-to-left paragraph, and `Fl_Text_Editor`'s Left and Right keys go by
+the screen there. Most of the code is in one file of its own, `src/Fl_Text_Display_bidi.cxx`, whose head says how
 it works:
 
 - `Fl_Text_Display::bidi_hook()` takes a callback that returns the Unicode
@@ -83,6 +83,22 @@ it works:
   font under a number that is in use (`Fl::set_font()`). The third is another
   graphics driver at the same address, since a driver is known by its address.
   Setting the hook again also gives the cache's memory back.
+- Left and Right, also with Shift and Ctrl, move the cursor by screen order in
+  and next to right-to-left text. Where two directions meet, one position in
+  the text has two places on screen: `mCursorAfter` remembers which one the
+  cursor is at, also after typing, Backspace, Delete, Undo and Redo.
+  `move_left()`, `next_word()` and the other public functions keep FLTK's order
+  of the text.
+- Up and Down keep their column in a right-to-left paragraph that is scrolled.
+  An x left of the text area is negative there, and FLTK takes a negative kept x
+  for none.
+- A line end, a space or a tab is never part of a composed character
+  (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
+  FLTK a zero-width joiner next to a newline ties the two together, and the
+  text display then puts both lines in one row. Next to a space it ties the
+  space to a letter, and in a line wrapped at that space the letter is drawn at
+  the end of the row, but `line_end()` leaves it out. Nor is what follows a whole
+  flag part of it: with a loose joiner there, Backspace left half of the flag.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
@@ -97,22 +113,23 @@ it works:
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 15 files, +1687 / −26 lines (licence notices included):
+The patch touches 16 files, +2253 / −70 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +949, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1380, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +315, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +103 / −24 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +95 / −2 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +140 / −32 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +122 / −3 |
+| `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +45 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +21 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +20 |
 | `fltk-sys/src/text.rs` | +19 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +12 |
+| `fltk-sys/build/source.rs` | +12 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
-| `fltk-sys/build/source.rs` | +11 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +8 |
@@ -127,7 +144,7 @@ The upstream licenses apply unchanged, to the code and to the patch:
   linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
   changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
   section 2(b) that the changed files "carry prominent notices stating
-  that you changed the files and the date of any change". The eight FLTK
+  that you changed the files and the date of any change". The nine FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
   for fltk-sys's own patch, see *Where it starts from*), and the new files,
   `src/Fl_Text_Display_bidi.cxx`, `src/Fl_Text_Display_arabic.cxx` and
