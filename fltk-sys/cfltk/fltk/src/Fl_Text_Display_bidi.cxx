@@ -333,7 +333,8 @@ static void bidi_reorder(Fl_Text_Display::Bidi_Piece *p, int n) {
  scripts, assigned or not: U+0590..U+08FF, U+FB1D..U+FDFF, U+FE70..U+FEFF,
  U+10800..U+10FFF and U+1E800..U+1EFFF (a few neighbors get in too; the hook
  says no to them). So Chinese, Japanese, Korean and emoji lines do not pay
- for the hook. */
+ for the hook. Not U+FE0F, which many emoji have: a line that gets in is also
+ clicked and stepped through by the rules for right-to-left text. */
 static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
   unsigned char c = buffer->byte_at(pos);
   if (c < 0xE0) return true; // U+0580..U+07FF
@@ -344,7 +345,7 @@ static bool bidi_may_be_rtl(const Fl_Text_Buffer *buffer, int pos, int length) {
     case 0xE0: return d <= 0xA3;                         // U+0800..U+08FF
     case 0xE2: return (d == 0x80 && (e == 0x8F || e == 0xAB || e == 0xAE)) ||
                       (d == 0x81 && e == 0xA7);          // RLM, RLE, RLO, RLI
-    case 0xEF: return d >= 0xAC && d <= 0xBB;            // U+FB00..U+FEFF
+    case 0xEF: return d >= 0xAC && d <= 0xBB && d != 0xB8; // U+FB00..U+FEFF, less U+FE00..U+FE3F
     default:   return d == 0x90 || d == 0x9E;            // U+10000, U+1E000
   }
 }
