@@ -74,20 +74,22 @@ it works:
 - The last layouts are cached, at most 256 lines and 16 MB. A cached layout
   is used only when what it was made from is the same as now: the line's text,
   its styles, the number and size of their fonts, the tab stops, the paragraph's
-  direction and width, the graphics driver and its scale. Two things are not
-  compared, and after them the application has to set the hook again, which
+  direction and width, the graphics driver and its scale. Three things are not
+  compared. After two of them the application has to set the hook again, which
   empties the cache: another answer of the hook for the same text, and another
-  font under a number that is in use (`Fl::set_font()`).
+  font under a number that is in use (`Fl::set_font()`). The third is another
+  graphics driver at the same address, since a driver is known by its address.
+  Setting the hook again also gives the cache's memory back.
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 13 files, +1077 / −8 lines (licence notices included):
+The patch touches 13 files, +1091 / −8 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +851, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +865, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +64 / −1 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +39 / −7 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
