@@ -247,9 +247,12 @@ static Fl_Text_Display::Bidi_Line *bidi_keep(Fl_Text_Display::Bidi_Line *line) {
   return bidi_to_front(bidi_cached++);
 }
 
+static void bidi_forget_signs();
+
 /** Sets the bidi hook, for every text display. NULL turns the layout off. */
 void Fl_Text_Display::bidi_hook(Bidi_Hook hook) {
   while (bidi_cached) bidi_drop_last();
+  bidi_forget_signs();
   bidi_hook_ = hook;
 }
 
@@ -283,23 +286,26 @@ static int bidi_halfway(const char *s, int from, int to, int end) {
   return mid == from && next < to ? next : mid;
 }
 
+/* The names of the bidi controls. */
+#define BIDI_CONTROLS 12
+static const char bidi_names[BIDI_CONTROLS][4] = {
+  "LRM", "RLM", "LRE", "RLE", "PDF", "LRO", "RLO", "LRI", "RLI", "FSI", "PDI", "ALM"
+};
+
 /* The name of the bidi control that begins at s, or NULL when another character
  does. *len gets its bytes. */
 static const char *bidi_control(const char *s, const char *end, int *len) {
-  static const char * const marks[] = { "LRM", "RLM" };
-  static const char * const embeddings[] = { "LRE", "RLE", "PDF", "LRO", "RLO" };
-  static const char * const isolates[] = { "LRI", "RLI", "FSI", "PDI" };
   if (*s != '\xE2' && *s != '\xD8') return NULL;
   if (*s == '\xD8') {
     *len = 2;
-    return end - s >= 2 && s[1] == '\x9C' ? "ALM" : NULL; // U+061C
+    return end - s >= 2 && s[1] == '\x9C' ? bidi_names[11] : NULL; // U+061C
   }
   if (end - s < 3) return NULL;
   *len = 3;
   unsigned char b = s[1], c = s[2];
-  if (b == 0x80 && c >= 0x8E && c <= 0x8F) return marks[c - 0x8E];
-  if (b == 0x80 && c >= 0xAA && c <= 0xAE) return embeddings[c - 0xAA];
-  if (b == 0x81 && c >= 0xA6 && c <= 0xA9) return isolates[c - 0xA6];
+  if (b == 0x80 && c >= 0x8E && c <= 0x8F) return bidi_names[c - 0x8E];
+  if (b == 0x80 && c >= 0xAA && c <= 0xAE) return bidi_names[2 + c - 0xAA];
+  if (b == 0x81 && c >= 0xA6 && c <= 0xA9) return bidi_names[7 + c - 0xA6];
   return NULL;
 }
 
@@ -312,41 +318,102 @@ static int bidi_name_size(int size) { return max(8, (5 * size + 4) / 8); }
 /* The width of a mark's flag. */
 static int bidi_flag_width(int size) { return max(3, size / 4); }
 
-/* The width of a sign, with a pixel of room on each side, next to text of this
- size. It depends on nothing else. */
-static int bidi_sign_width(const char *name, int size) {
-  if (bidi_is_direction_mark(name)) return bidi_flag_width(size) + max(1, size / 12) + 2;
+/* What was measured for the signs next to text of one font and size: word wrap
+ asks for it at every sign of a row, at every key. Like a layout, it is for one
+ graphics driver and scale, and setting the hook forgets it. */
+struct Bidi_Signs {
+  Fl_Font font;
+  int size;                       // 0: not in use
+  const void *driver;
+  float scale;
+  int top, bottom;                // the rows of pixels the names have ink in, from the baseline
+  int width[BIDI_CONTROLS];       // of the sign
+  int wrapWidth[BIDI_CONTROLS];   // see bidi_wrap_width(); 0: not measured yet
+};
+
+/* The fonts and sizes kept: more than a text's styles usually have. */
+#define BIDI_SIGN_FONTS 8
+static Bidi_Signs bidi_signs[BIDI_SIGN_FONTS];
+static void bidi_forget_signs() {
+  for (int i = 0; i < BIDI_SIGN_FONTS; i++) bidi_signs[i].size = 0;
+}
+
+/* Those for text of the current font. */
+static Bidi_Signs &bidi_measured_signs() {
+  static int next = 0;
+  Fl_Font font = fl_font();
+  int size = fl_size();
+  const void *driver = fl_graphics_driver;
+  float scale = fl_graphics_driver->scale();
+  for (int i = 0; i < BIDI_SIGN_FONTS; i++) {
+    Bidi_Signs &m = bidi_signs[i];
+    if (m.size == size && m.font == font && m.driver == driver && m.scale == scale) return m;
+  }
+  Bidi_Signs &m = bidi_signs[next];
+  next = (next + 1) % BIDI_SIGN_FONTS;
+  m.font = font;
+  m.size = size;
+  m.driver = driver;
+  m.scale = scale;
   fl_font(FL_HELVETICA_BOLD, bidi_name_size(size));
-  return (int)ceil(fl_width(name)) + 7; // the border and the room inside it, too
+  int dx, dy, w, h;
+  fl_text_extents("RLEPDFOSI", dx, dy, w, h); // every letter of the names
+  m.top = dy - 1; // dy can be rounded down to the baseline
+  m.bottom = dy + h;
+  for (int i = 0; i < BIDI_CONTROLS; i++) {
+    const char *name = bidi_names[i];
+    // a pixel of room on each side; for a name the border and the room inside it, too
+    m.width[i] = bidi_is_direction_mark(name) ? bidi_flag_width(size) + max(1, size / 12) + 2
+                                              : (int)ceil(fl_width(name)) + 7;
+    m.wrapWidth[i] = 0;
+  }
+  fl_font(font, size);
+  return m;
+}
+
+/* A control's place in the arrays above. */
+static int bidi_number(const char *name) { return (int)((name - bidi_names[0]) / sizeof(bidi_names[0])); }
+
+/* The width of a sign next to text of the current font. */
+static int bidi_sign_width(const char *name) {
+  return bidi_measured_signs().width[bidi_number(name)];
 }
 
 /* Draws the sign of a bidi control in the current color, for text of the current
- font at x on this baseline. */
-static void bidi_draw_sign(const char *s, int n, int x, int baseline) {
+ font at x on this baseline, in a row of this top and height. */
+static void bidi_draw_sign(const char *s, int n, int x, int baseline, int top, int height) {
   int len;
   const char *name = bidi_control(s, s + n, &len);
   if (!name) return;
   Fl_Font font = fl_font();
-  int size = fl_size(), w = bidi_sign_width(name, size) - 2;
-  int capitals = (7 * size + 5) / 10; // about their height
+  int size = fl_size(), w = bidi_sign_width(name) - 2;
   x++;
   if (bidi_is_direction_mark(name)) {
     // A stem with a flag at its top that points where the mark says; the
     // Arabic one has a foot as well.
+    int capitals = (7 * size + 5) / 10; // about their height
     int flag = bidi_flag_width(size), stem = w - flag;
     bool left = name[0] != 'L';
-    int top = baseline - capitals;
-    fl_rectf(left ? x + flag : x, top, stem, capitals);
+    int flagTop = baseline - capitals;
+    fl_rectf(left ? x + flag : x, flagTop, stem, capitals);
     for (int i = 0; i < flag; i++) // a triangle of whole pixels
-      fl_rectf(left ? x + flag - 1 - i : x + stem + i, top + i, 1, max(1, 2 * (flag - i) - 1));
+      fl_rectf(left ? x + flag - 1 - i : x + stem + i, flagTop + i, 1, max(1, 2 * (flag - i) - 1));
     if (name[0] == 'A') fl_rectf(x, baseline - stem, flag, stem);
-  } else {
-    int nameSize = bidi_name_size(size), h = (7 * nameSize + 5) / 10;
-    baseline -= (capitals - h) / 2;
-    fl_rect(x, baseline - h - 2, w, h + 4);
-    fl_font(FL_HELVETICA_BOLD, nameSize);
-    fl_draw(name, x + 2, baseline);
+    return;
   }
+  // The name, a free pixel above and below it, and the border, in the middle of
+  // the row, so inside it. In a row too low for that, only the border's two sides
+  // are drawn.
+  const Bidi_Signs &m = bidi_measured_signs();
+  int ink = m.bottom - m.top, border = ink + 4 <= height ? 2 : 0, h = ink + 2 * border;
+  int y = top + (height - h) / 2;
+  if (border) fl_rect(x, y, w, h);
+  else {
+    fl_yxline(x, y, y + h - 1);
+    fl_yxline(x + w - 1, y, y + h - 1);
+  }
+  fl_font(FL_HELVETICA_BOLD, bidi_name_size(size));
+  fl_draw(name, x + 2, y + border - m.top);
   fl_font(font, size);
 }
 
@@ -395,9 +462,10 @@ static void bidi_draw_named(const char *s, int n, int x, int y) {
  wrapped: the wider one of its two signs. Which one is drawn depends on the whole line,
  and an edit measures only the rows around it. */
 static double bidi_wrap_width(const char *s, int n) {
-  int len;
-  double named = bidi_named_width(s, n);
-  return max((int)ceil(named), bidi_sign_width(bidi_control(s, s + n, &len), fl_size()));
+  int len, i = bidi_number(bidi_control(s, s + n, &len));
+  Bidi_Signs &m = bidi_measured_signs();
+  if (!m.wrapWidth[i]) m.wrapWidth[i] = max((int)ceil(bidi_named_width(s, n)), m.width[i]);
+  return m.wrapWidth[i];
 }
 
 /* Whether the hook's runs (three ints each: first byte, byte after the last,
@@ -657,7 +725,7 @@ void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
     if (p.kind == BIDI_TAB) continue; // depends on its x
     if (p.kind == BIDI_SIGN) {
       int len;
-      p.w = bidi_sign_width(bidi_control(s + p.start, s + p.end, &len), p.size);
+      p.w = bidi_sign_width(bidi_control(s + p.start, s + p.end, &len));
       continue;
     }
     if (p.start >= to) {
