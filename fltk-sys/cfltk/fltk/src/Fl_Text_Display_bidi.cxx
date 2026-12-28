@@ -257,16 +257,17 @@ void Fl_Text_Display::paragraph_rtl(int rtl) {
 static bool bidi_is_continuation(char c) { return (c & 0xC0) == 0x80; }
 
 /* Where to halve the text from..to of s (up to end) when looking for a
- character in it: the last one that begins in its first half, or from. It goes
- through the characters as fl_utf8_next_composed_char() does, from one that
- begins at from, so it never cuts an emoji sequence. It measures nothing. */
+ character in it: the last one that begins in its first half, or else the first
+ one after from, or from when there is no other. It goes through the characters
+ as fl_utf8_next_composed_char() does, from one that begins at from, so it never
+ cuts an emoji sequence. It measures nothing. */
 static int bidi_halfway(const char *s, int from, int to, int end) {
-  int mid = from;
-  for (int next = from; next <= (from + to) / 2; ) {
+  int mid = from, next = from;
+  while (next <= (from + to) / 2) {
     mid = next;
     next = max(mid + 1, (int)(fl_utf8_next_composed_char(s + mid, s + end) - s));
   }
-  return mid;
+  return mid == from && next < to ? next : mid;
 }
 
 /* An explicit bidi control: U+202A..U+202E or U+2066..U+2069. */
@@ -659,12 +660,14 @@ static const char *bidi_skip_signs(const char *s, const char *end) {
   return s;
 }
 
-/* The first byte after the character at s and its marks. */
+/* The first byte after the character at s and its marks: all of an emoji
+ sequence, since a part of one can have another width. */
 static const char *bidi_skip_letter(const char *s, const char *end) {
   if (s >= end) return end;
-  int len;
-  fl_utf8decode(s, end, &len); // never past the end, as fl_utf8len1() can be
-  return bidi_skip_marks(s + len, end);
+  const char *next = fl_utf8_next_composed_char(s, end);
+  // It can go past the end, and back after bytes that are not UTF-8.
+  if (next >= end) return end;
+  return bidi_skip_marks(next > s ? next : s + 1, end);
 }
 
 /*
