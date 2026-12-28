@@ -97,12 +97,12 @@ it works:
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 15 files, +1671 / −26 lines (licence notices included):
+The patch touches 15 files, +1687 / −26 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +949, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +299, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +315, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +103 / −24 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +95 / −2 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |

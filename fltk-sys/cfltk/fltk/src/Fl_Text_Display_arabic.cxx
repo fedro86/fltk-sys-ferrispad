@@ -113,7 +113,23 @@ public:
   Arabic_Counter(Fl_Small_Map &counts, int &letters, int step)
     : mCounts(counts), mLetters(letters), mStep(step), mLetter(0), mForm(0), mMarks(0), mMarkBits(0), changed(false) {}
   void text(const char *s, int n) {
-    for (const char *end = s + n; s < end; s++) {
+    const char *end = s + n, *block = s;
+    for (; s < end; s++) {
+      if (!mLetter && s >= block) {
+        // 32 bytes at a time, which the compiler can compare at once: most files
+        // have no first byte of an Arabic letter
+        while (end - s >= 32) {
+          unsigned char found = 0;
+          for (int i = 0; i < 32; i++) {
+            unsigned char b = (unsigned char)s[i];
+            found |= (unsigned char)(b - 0xD8) <= 0xDD - 0xD8 || b == 0xE0 || b == 0xEF;
+          }
+          if (found) break;
+          s += 32;
+        }
+        if (s == end) break;
+        block = end - s > 32 ? s + 32 : end;
+      }
       unsigned b = (unsigned char)*s;
       if (b < 0xD8 && (!mLetter || (b & 0xC0) == 0x80)) continue;
       unsigned c = 0;
