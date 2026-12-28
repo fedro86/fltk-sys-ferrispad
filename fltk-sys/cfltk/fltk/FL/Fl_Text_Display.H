@@ -19,7 +19,7 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: the declarations of the bidi hook, the paragraph direction
 // and the bidi layout; on 2026-12-28: horizontal scrolling in a right-to-left
-// paragraph.
+// paragraph, and rows with room for Arabic letters.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -506,6 +506,11 @@ public:
   /** Whether the paragraphs are laid out right to left (FerrisPad fork). */
   int paragraph_rtl() const { return mParagraphRTL; }
 
+  /** Gives this display and \p other rows of the same height, for two texts
+   side by side: room for Arabic letters in both when one of them has some.
+   NULL ends it (FerrisPad fork). */
+  void same_rows_as(Fl_Text_Display *other);
+
   // One line's layout (FerrisPad fork): private to Fl_Text_Display_bidi.cxx.
   struct Bidi_Piece;
   struct Bidi_Line;
@@ -562,6 +567,12 @@ protected:
   int fltk_line_zero(int lineStartPos, int lineLen) const;
   int bidi_find_near(const char *s, int len, int style, int x, int *width) const;
   void bidi_typed_word(int pos, int *left, int *right) const;
+
+  // Rows with room for Arabic letters (FerrisPad fork): see
+  // src/Fl_Text_Display_arabic.cxx.
+  int arabic_letters() const;
+  void arabic_modified(int pos, int nInserted, const char *deletedText);
+  void arabic_rows();
 
   int handle_rmb(int readonly);
 
@@ -738,6 +749,11 @@ protected:
 
   // Paragraph direction (FerrisPad fork): 0 left to right, 1 right to left.
   int mParagraphRTL;
+
+  // Rows with room for Arabic letters (FerrisPad fork).
+  int mArabic;                  /* which ones the buffer has: ARABIC_... bits */
+  int mRoomAbove, mRoomBelow;   /* the part of mMaxsize that is there for them */
+  Fl_Text_Display *mSameRows;   /* see same_rows_as() */
 };
 
 #endif

@@ -15,7 +15,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
-// draw_on_baseline().
+// draw_on_baseline(); on 2026-12-28: arabic_ink().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -43,6 +43,7 @@ public:
   PangoFontDescription *fontref;
   int **width; // array of arrays of character widths
   int line_height;
+  int arabic_above[2], arabic_below[2]; // FerrisPad fork: arabic_ink(), -1 before it is known
 };
 
 
@@ -180,6 +181,7 @@ public:
   void draw(int angle, const char *str, int n, int x, int y) FL_OVERRIDE;
   void rtl_draw(const char* str, int n, int x, int y) FL_OVERRIDE;
   void draw_on_baseline(const char *str, int n, int x, int y) FL_OVERRIDE; // FerrisPad fork
+  void arabic_ink(bool marks, int &above, int &below) FL_OVERRIDE; // FerrisPad fork
   int height() FL_OVERRIDE;
   int descent() FL_OVERRIDE;
   double width(const char *str, int n) FL_OVERRIDE;

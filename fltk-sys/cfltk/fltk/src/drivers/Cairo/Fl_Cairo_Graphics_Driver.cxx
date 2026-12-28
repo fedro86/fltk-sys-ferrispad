@@ -15,7 +15,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
-// draw_on_baseline().
+// draw_on_baseline(); on 2026-12-28: arabic_ink().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -1219,6 +1219,7 @@ Fl_Cairo_Font_Descriptor::Fl_Cairo_Font_Descriptor(const char* name, Fl_Fontsize
   fontref = pango_font_description_from_string(string);
   delete[] string;
   width = NULL;
+  arabic_above[0] = arabic_above[1] = -1; // FerrisPad fork
   //A PangoFontset represents a set of PangoFont to use when rendering text.
   PangoFontset *fontset = pango_font_map_load_fontset(
                                       pango_cairo_font_map_get_default(), // 1.10
@@ -1410,6 +1411,41 @@ void Fl_Cairo_Graphics_Driver::draw_on_baseline(const char *str, int n, int x, i
   on_baseline_ = true;
   draw(str, n, x, y);
   on_baseline_ = false;
+}
+
+
+/* FerrisPad fork: measures the ink of a few words, once per font and size. The
+ font that Pango takes for them is not known here, and its own ascent and
+ descent leave far more room than its letters use. The words have the letters
+ that reach lowest and highest, and long ones, which a Nastaliq font draws like
+ stairs. */
+void Fl_Cairo_Graphics_Driver::arabic_ink(bool marks, int &above, int &below) {
+  static const char *words[2] = {
+    "\u064A \u0649 \u0645 \u062C \u062D \u0639 \u0642 \u0646 \u0686 \u0698 \u067E "  // low
+    "\u0625\u0644\u064A \u0628\u064A \u062D\u062C \u0645\u0639 "
+    "\u0644\u0623 \u0622 \u0623 \u0637 \u0643 \u06AF \u0644\u0643 \u06AF\u0644 "     // high
+    "\u0641\u0633\u064A\u0643\u0641\u064A\u0643\u0647\u0645 "                          // long
+    "\u0627\u0644\u0645\u0633\u062A\u0634\u0641\u064A\u0627\u062A "
+    "\u0627\u0644\u0645\u062A\u062E\u0635\u0635\u064A\u0646 \u0686\u06AF\u0648\u0646\u06AF\u06CC",
+    "\u0644\u0651\u064E \u0644\u0651\u064C \u0623\u064E \u0622\u064E \u0643\u0651\u064F "  // above
+    "\u0644\u0651\u064E\u0670\u0647\u0650 \u0671\u0644\u0644\u0651\u064E\u0670\u0647\u0650 "
+    "\u0625\u0650 \u0645\u0650 \u064A\u064D \u064A\u0651\u0650 \u062C\u064D \u0639\u0650" // below
+  };
+  Fl_Cairo_Font_Descriptor *fd = (Fl_Cairo_Font_Descriptor*)font_descriptor();
+  if (fd->arabic_above[marks] < 0) {
+    pango_layout_set_text(pango_layout_, words[marks], -1);
+    PangoRectangle ink;
+    pango_layout_get_extents(pango_layout_, &ink, NULL);
+    int baseline = pango_layout_get_baseline(pango_layout_);
+    // where draw_on_baseline() puts the baseline, below y
+    double y = fd->ascent + fd->descent - fd->line_height;
+    // One more pixel: Pango rounds the ink of a hinted letter to whole pixels,
+    // and its smoothed edge can go over that.
+    fd->arabic_above[marks] = 1 + (int)ceil((baseline - ink.y - y) / PANGO_SCALE);
+    fd->arabic_below[marks] = 1 + (int)ceil((ink.y + ink.height - baseline + y) / PANGO_SCALE);
+  }
+  above = fd->arabic_above[marks];
+  below = fd->arabic_below[marks];
 }
 
 

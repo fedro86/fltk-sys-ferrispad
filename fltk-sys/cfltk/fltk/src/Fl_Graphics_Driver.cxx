@@ -15,7 +15,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
-// draw_on_baseline().
+// draw_on_baseline(); on 2026-12-28: arabic_ink().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -704,6 +704,14 @@ void Fl_Graphics_Driver::rtl_draw(const char *str, int nChars, int x, int y) {
  fallback font taller or shorter than the current one (FerrisPad fork). */
 void Fl_Graphics_Driver::draw_on_baseline(const char *str, int nChars, int x, int y) {
   draw(str, nChars, x, y);
+}
+
+/** How many pixels Arabic letters, drawn by draw_on_baseline() in the current
+ font, reach above and below its y; with \p marks, letters with vowel marks.
+ 0 and 0 from a driver whose text needs no more room than the current font
+ (FerrisPad fork). */
+void Fl_Graphics_Driver::arabic_ink(bool, int &above, int &below) {
+  above = below = 0;
 }
 
 /** Returns non-zero if the graphics driver possesses the \p feature */

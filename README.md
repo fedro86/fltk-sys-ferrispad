@@ -86,25 +86,33 @@ it works:
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
-- cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
+- On Linux, a text display whose buffer holds an Arabic letter has higher rows,
+  with room for what the letters of the fallback font need below the line, and
+  above it (`src/Fl_Text_Display_arabic.cxx`, whose head says how). Its line
+  numbers stay next to the text, and all its text is on one baseline. Without
+  an Arabic letter nothing changes, and Windows and macOS never look for one.
+  `same_rows_as()` gives two displays side by side the same rows.
+  `Fl_Graphics_Driver::arabic_ink()` measures the letters.
+- cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 13 files, +1227 / −23 lines (licence notices included):
+The patch touches 14 files, +1458 / −26 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +949, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +72 / −2 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +83 / −21 |
-| `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
-| `fltk-sys/src/text.rs` | +18 |
-| `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
-| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +13 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +148, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +95 / −24 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +88 / −2 |
+| `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +58 |
+| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +21 |
+| `fltk-sys/cfltk/src/cfl_text.cpp` | +21 |
+| `fltk-sys/src/text.rs` | +19 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +12 |
-| `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +9 |
+| `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +11 |
+| `fltk-sys/build/source.rs` | +10 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
-| `fltk-sys/build/source.rs` | +9 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +8 |
-| `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
+| `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +8 |
 
 ## Licenses
 
@@ -118,9 +126,9 @@ The upstream licenses apply unchanged, to the code and to the patch:
   section 2(b) that the changed files "carry prominent notices stating
   that you changed the files and the date of any change". The eight FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
-  for fltk-sys's own patch, see *Where it starts from*), and the new file,
-  `src/Fl_Text_Display_bidi.cxx`, says that it is not part of FLTK. A
-  later change adds its date there;
+  for fltk-sys's own patch, see *Where it starts from*), and the new files,
+  `src/Fl_Text_Display_bidi.cxx` and `src/Fl_Text_Display_arabic.cxx`, say
+  that they are not part of FLTK. A later change adds its date there;
 - the libraries FLTK bundles keep their own files
   (`fltk-sys/cfltk/fltk/png/LICENSE`, `fltk-sys/cfltk/fltk/libdecor/LICENSE`,
   `fltk-sys/cfltk/fltk/src/xutf8/COPYING`, …).
