@@ -3,8 +3,8 @@
 //
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
-// from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
-// 2026-12-28 (horizontal scrolling). It is under
+// from code first written in Fl_Text_Display.cxx on 2026-12-20, and changed on
+// 2026-12-28. It is under
 // the same license as FLTK, see the file "COPYING". Source of the changed
 // library: https://github.com/fedro86/fltk-sys-ferrispad
 //
@@ -40,15 +40,22 @@
 // FLTK asks for the same line many times: it measures every visible line at
 // each redraw, and again for a cursor move or a click. So the last layouts
 // (Bidi_Line) are kept, for all text displays together, least recently used
-// out first, and so is the answer that FLTK's own path draws a line. Nothing
-// tells the cache that something changed. Instead a layout is used again only
-// when everything it was made from is the same now, byte for byte: Bidi_Key,
-// the logical line's text, and each piece's style, font and size
+// out first. Nothing tells the cache that something changed. Instead a layout
+// is used again only when what it was made from is the same now: Bidi_Key, the
+// logical line's text, and each piece's style, font number and size
 // (bidi_is_current()). So an edit, an undo, new colors, another font, zoom,
-// screen scale, width, wrap or direction can never meet an old layout, and a
-// line that only moved keeps its own. Comparing costs far less than one
-// measured word. The hook has to be a function of its arguments alone;
-// setting it empties the cache.
+// screen scale, width, wrap or direction gives a new layout, and a line that
+// only moved keeps its own. Comparing costs far less than one measured word.
+//
+// The answer that FLTK's own path draws a line is kept too. It depends on
+// less: Bidi_Key and the text. So nothing that decides who draws a line may
+// look at its styles; they are not compared for such a line.
+//
+// Three things are not compared. The hook has to be a function of its
+// arguments alone; setting it empties the cache. A font is known by its
+// number: when an application gives a number that is in use another font
+// (Fl::set_font()), it has to set the hook again. The graphics driver is known
+// by its address.
 //
 // The cache holds no more than BIDI_CACHE_LINES lines and BIDI_CACHE_BYTES
 // bytes. Only a draw, a click or a cursor move fills it.
@@ -81,16 +88,22 @@
  hook resolves all of it, for each visual line that is laid out. */
 #define BIDI_MAX_LINE 16384
 
-/* So does a visual line of this many bytes with more pieces than this.
- Measuring the pieces is nearly all the cost of a layout, and a text that
- changes direction at each letter has very many. Prose has few: a foreign
- word in each sentence makes four per sentence, and a sentence of five short
- words has 40 bytes. */
-#define BIDI_MAX_PIECES(bytes) (128 + (bytes) / 8)
+/* So does a visual line of this many bytes with more changes of direction
+ (runs) than this. Each run is measured on its own, so a text that changes
+ direction at each letter costs several times what FLTK's own path does. Up to
+ this limit a layout costs at most about three times as much as one draw there,
+ and it is made once. The cuts at styles do not count: FLTK's own path makes
+ them too, and "The cache" above says why they cannot. Prose and
+ source code stay below it: a foreign word in each sentence makes two runs per
+ sentence, and "word": 12, in a list makes three in at least 12 bytes. */
+#define BIDI_MAX_RUNS(bytes) (128 + (bytes) / 4)
 
-/* The most the cache holds: lines, and bytes of their text and pieces. */
+/* The most the cache holds: lines, and bytes of their text and pieces. It has
+ to hold a page: FLTK asks for each line several times per draw, so a page that
+ does not fit is laid out several times. A line of short words has less than
+ 1 KB, 16 KB of highlighted source with a token every two bytes about 300. */
 #define BIDI_CACHE_LINES 256
-#define BIDI_CACHE_BYTES (4 * 1024 * 1024)
+#define BIDI_CACHE_BYTES (16 * 1024 * 1024)
 
 /* Text looked at on one side of a space to know the space's width, in bytes. */
 #define BIDI_SPACE_CONTEXT 16
@@ -100,13 +113,14 @@
 
 enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB };
 
+/* Small, because a long line has thousands: 32 bytes. */
 struct Fl_Text_Display::Bidi_Piece {
-  int start, end;   // bytes of the visual line, in logical order
-  int kind;         // BIDI_TEXT, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
-  int style;        // style of the first character (for the font and color)
-  int font, size;   // what that style meant when the piece was measured
-  int level;        // bidi level; odd: right to left
-  double x, w;      // from zero
+  double x, w;                 // from zero
+  int font, size;              // what its style meant when it was measured
+  unsigned short start, end;   // bytes of the visual line, in logical order
+  unsigned char kind;          // BIDI_TEXT, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
+  unsigned char level;         // bidi level; odd: right to left
+  unsigned char style;         // the STYLE_LOOKUP_MASK part of its style
   int rtl() const { return level & 1; }
 };
 
@@ -148,10 +162,9 @@ struct Fl_Text_Display::Bidi_Line {
     return sizeof(*this) + key.textLen + 1 + sizeof(Bidi_Piece) * room;
   }
 
-  // Appends a piece; returns false when there are too many, or no memory.
+  // Appends a piece; returns false when there is no memory.
   bool add(int start, int end, int kind, int style, int level) {
     if (start >= end) return true;
-    if (nPieces == BIDI_MAX_PIECES(len)) return false;
     if (nPieces == room) {
       int newRoom = room ? 2 * room : 16;
       Bidi_Piece *p = (Bidi_Piece*)realloc(pieces, sizeof(Bidi_Piece) * newRoom);
@@ -160,7 +173,7 @@ struct Fl_Text_Display::Bidi_Line {
       room = newRoom;
     }
     Bidi_Piece &p = pieces[nPieces++];
-    p.start = start; p.end = end; p.kind = kind; p.style = style; p.level = level;
+    p.start = start; p.end = end; p.kind = kind; p.style = style & STYLE_LOOKUP_MASK; p.level = level;
     p.x = p.w = 0; p.font = p.size = 0;
     return true;
   }
@@ -358,7 +371,7 @@ bool Fl_Text_Display::bidi_is_current(const Bidi_Line &line, int logStart,
                                       int lineStartPos, int lineLen) const {
   for (int i = 0; i < line.key.textLen; i++)
     if (*mBuffer->address(logStart + i) != line.text[i]) return false;
-  if (!line.laidOut) return true; // the hook does not ask for the styles
+  if (!line.laidOut) return true; // decided from the text and the key alone
   for (int k = 0; k < line.nPieces; k++) {
     const Bidi_Piece &p = line.pieces[k];
     for (int i = p.start; i < p.end; i++)
@@ -376,7 +389,7 @@ bool Fl_Text_Display::bidi_is_current(const Bidi_Line &line, int logStart,
  cache or new. The cache owns it, and may free it at the next call. NULL when
  FLTK's own path draws the line: see bidi_line_bounds(), or the hook says that
  the line reads left to right (0 runs) or cannot be laid out, or its runs are
- bad.
+ bad or too many.
  */
 Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int lineLen) const {
   int logStart, logEnd;
@@ -418,7 +431,8 @@ Fl_Text_Display::Bidi_Line *Fl_Text_Display::bidi_layout(int lineStartPos, int l
 }
 
 /* Lays out a line of which the key, the text and the position are known.
- Returns false when FLTK's own path draws it. */
+ Returns false when FLTK's own path draws it. That answer is kept without the
+ line's styles, so they must have no part in it. */
 bool Fl_Text_Display::bidi_new_line(Bidi_Line &line) const {
   int start = line.key.start, end = start + line.len;
   line.str = line.text + start;
@@ -427,7 +441,7 @@ bool Fl_Text_Display::bidi_new_line(Bidi_Line &line) const {
   int fewRuns[3*32];
   int *runs = fewRuns;
   int n = bidi_hook_(line.text, line.key.textLen, start, end, mParagraphRTL, runs, 32);
-  if (n <= 0 || n > line.len) return false;
+  if (n <= 0 || n > line.len || n > BIDI_MAX_RUNS(line.len)) return false;
   if (n > 32) {
     runs = (int*)malloc(sizeof(int) * 3 * n);
     if (!runs) return false;

@@ -71,11 +71,16 @@ it works:
   by FLTK's unchanged code.
 - The callback's runs are checked before they are used: a line with bad
   runs is drawn by FLTK's unchanged code. So is a line longer than
-  `BIDI_MAX_LINE` (16384 bytes), or one that changes direction or style too
-  often (`BIDI_MAX_PIECES`), since each piece costs time.
-- The last layouts are cached, at most 256 lines and 4 MB. A cached layout
-  is used only when the line's text, styles, fonts and width are the same as
-  when it was made, so it cannot be out of date.
+  `BIDI_MAX_LINE` (16384 bytes), or one that changes direction too often
+  (`BIDI_MAX_RUNS`), since each change costs time. A line's styles have no
+  part in this.
+- The last layouts are cached, at most 256 lines and 16 MB. A cached layout
+  is used only when what it was made from is the same as now: the line's text,
+  its styles, the number and size of their fonts, the tab stops, the paragraph's
+  direction and width, the graphics driver and its scale. Two things are not
+  compared, and after them the application has to set the hook again, which
+  empties the cache: another answer of the hook for the same text, and another
+  font under a number that is in use (`Fl::set_font()`).
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
