@@ -16,7 +16,8 @@
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: lines with right-to-left text, and right-to-left paragraphs,
-// go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end.
+// go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end; on
+// 2026-12-28: where directions meet, the cursor's side of its position.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -162,6 +163,7 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mColumnScale = 0;
   mCursor_color = FL_FOREGROUND_COLOR;
   mParagraphRTL = 0;            // FerrisPad fork
+  mCursorAfter = 0;             // FerrisPad fork
 
   mHScrollBar = new Fl_Scrollbar(0,0,1,1);
   mHScrollBar->callback((Fl_Callback*)h_scrollbar_cb, this);
@@ -895,6 +897,7 @@ void Fl_Text_Display::insert_position( int newPos ) {
   redisplay_range(buffer()->prev_char_clipped(mCursorPos), buffer()->next_char(mCursorPos));
 
   mCursorPos = newPos;
+  mCursorAfter = 0; // FerrisPad fork
 
   /* draw cursor at its new position */
   redisplay_range(buffer()->prev_char_clipped(mCursorPos), buffer()->next_char(mCursorPos));
@@ -1028,6 +1031,7 @@ void Fl_Text_Display::insert(const char* text) {
   mCursorToHint = (int) (pos + strlen( text ));
   mBuffer->insert( pos, text );
   mCursorToHint = NO_HINT;
+  mCursorAfter = 1; // FerrisPad fork: at the end of what was typed
 }
 
 
@@ -1088,6 +1092,7 @@ void Fl_Text_Display::overstrike(const char* text) {
   mCursorToHint = startPos + textLen;
   buf->replace( startPos, endPos, paddedText == NULL ? text : paddedText );
   mCursorToHint = NO_HINT;
+  mCursorAfter = 1; // FerrisPad fork: as in insert()
   if ( paddedText != NULL )
     delete [] paddedText;
 }
@@ -1137,7 +1142,7 @@ int Fl_Text_Display::position_to_xy( int pos, int* X, int* Y ) const {
   }
   // FerrisPad fork: the bidi layout places the cursor in its own lines
   int bx;
-  if (bidi_x(lineStartPos, vline_length(visLineNum), pos, &bx)) {
+  if (bidi_x(lineStartPos, vline_length(visLineNum), pos, &bx, pos == mCursorPos && mCursorAfter)) {
     *X = text_area.x + bx - mHorizOffset;
     return 1;
   }
@@ -1393,6 +1398,7 @@ int Fl_Text_Display::move_up() {
 
   /* move the cursor */
   insert_position( newPos );
+  place_cursor_near( xPos ); // FerrisPad fork
 
   /* if a preferred column wasn't aleady established, establish it */
   mCursorPreferredXPos = xPos;
@@ -1429,6 +1435,7 @@ int Fl_Text_Display::move_down() {
                         0, 0, 0, 0, 0, xPos);
 
   insert_position( newPos );
+  place_cursor_near( xPos ); // FerrisPad fork
   mCursorPreferredXPos = xPos;
   return 1;
 }
@@ -1783,8 +1790,10 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
   IS_UTF8_ALIGNED2(buf, oldFirstChar)
 
   /* buffer modification cancels vertical cursor motion column */
-  if ( nInserted != 0 || nDeleted != 0 )
+  if ( nInserted != 0 || nDeleted != 0 ) {
     textD->mCursorPreferredXPos = -1;
+    textD->mCursorAfter = 0; // FerrisPad fork
+  }
 
   /* Count the number of lines inserted and deleted, and in the case
    of continuous wrap mode, how much has changed */
@@ -4095,6 +4104,9 @@ int fl_text_drag_prepare(int pos, int key, Fl_Text_Display* d) {
           d->dragPos = start;
         }
       } else if (key!=-1) {
+        // FerrisPad fork: Left extends the edge that is on the left on screen
+        if ((key==FL_Left || key==FL_Right) && d->ends_on_the_left(start, end))
+          key = (key==FL_Left) ? FL_Right : FL_Left;
         switch (key) {
           case FL_Home: case FL_Left: case FL_Up: case FL_Page_Up:
             d->dragPos = end; d->mCursorPos = start; break;
@@ -4105,6 +4117,7 @@ int fl_text_drag_prepare(int pos, int key, Fl_Text_Display* d) {
         d->dragPos = start;
         d->mCursorPos = end;
       }
+      d->mCursorAfter = (d->mCursorPos==end); // FerrisPad fork
       return 1;
     }
   }
@@ -4305,14 +4318,23 @@ int Fl_Text_Display::handle(int event) {
 //      Fl::copy("", 0, 0); /* removed for STR 2668 */
       }
       else if (dragType == DRAG_WORD) {
+        // FerrisPad fork: near right-to-left text, the word of the letter under
+        // the pointer, also in the outer half of its last letter
+        int start, end;
+        if (bidi_line_bounds(pos, &start, &end))
+          pos = xy_to_position(Fl::event_x(), Fl::event_y(), CHARACTER_POS);
         buffer()->select(word_start(pos), word_end(pos));
         dragPos = word_start(pos);
         }
 
+      // FerrisPad fork: at the end of the selected word, or at the side
+      // of the position that was clicked
       if (buffer()->primary_selection()->selected())
-        insert_position(buffer()->primary_selection()->end());
-      else
+        place_cursor(buffer()->primary_selection()->end(), true);
+      else {
         insert_position(pos);
+        place_cursor_near(Fl::event_x() - text_area.x + mHorizOffset);
+      }
       show_insert_position();
       return 1;
     }
@@ -4368,6 +4390,8 @@ int Fl_Text_Display::handle(int event) {
         pos = xy_to_position(X, Y, CURSOR_POS);
       }
       fl_text_drag_me(pos, this);
+      if (dragType == DRAG_CHAR && !scroll_direction) // FerrisPad fork
+        place_cursor_near(X - text_area.x + mHorizOffset);
       return 1;
     }
 

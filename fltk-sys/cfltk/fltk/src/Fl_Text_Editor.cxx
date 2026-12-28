@@ -17,7 +17,8 @@
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20:
 // the Left and Right keys swapped in a right-to-left paragraph; on 2026-12-27,
-// comments only.
+// comments only; on 2026-12-28, instead of the swap, Left and Right by screen
+// order.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -324,10 +325,10 @@ int Fl_Text_Editor::kf_move(int c, Fl_Text_Editor* e) {
       e->insert_position(e->line_end(e->insert_position(), false));
       break;
     case FL_Left:
-      e->move_left();
+      e->move_on_screen(-1, false); // FerrisPad fork
       break;
     case FL_Right:
-      e->move_right();
+      e->move_on_screen(1, false); // FerrisPad fork
       break;
     case FL_Up:
       e->move_up();
@@ -392,10 +393,10 @@ int Fl_Text_Editor::kf_ctrl_move(int c, Fl_Text_Editor* e) {
       e->scroll(e->count_lines(0, e->buffer()->length(), 1), 0);
       break;
     case FL_Left:
-      e->previous_word();
+      e->move_on_screen(-1, true); // FerrisPad fork
       break;
     case FL_Right:
-      e->next_word();
+      e->move_on_screen(1, true); // FerrisPad fork
       break;
     case FL_Up:
       e->scroll(e->mTopLineNum-1, e->mHorizOffset);
@@ -440,10 +441,11 @@ int Fl_Text_Editor::kf_meta_move(int c, Fl_Text_Editor* e) {
       e->scroll(e->count_lines(0, e->buffer()->length(), 1), 0);
       break;
     case FL_Left:                       // beginning of line
-      kf_move(FL_Home, e);
+      // FerrisPad fork: the left end, also in a right-to-left paragraph
+      kf_move(e->paragraph_rtl() ? FL_End : FL_Home, e);
       break;
     case FL_Right:                      // end of line
-      kf_move(FL_End, e);
+      kf_move(e->paragraph_rtl() ? FL_Home : FL_End, e); // FerrisPad fork
       break;
   }
   return 1;
@@ -668,10 +670,6 @@ int Fl_Text_Editor::handle_key() {
 
   int key = Fl::event_key(), state = Fl::event_state(), c = Fl::event_text()[0];
   state &= FL_SHIFT|FL_CTRL|FL_ALT|FL_META; // only care about these states
-  // FerrisPad fork: in a right-to-left paragraph, Left moves on in reading
-  // order (logically forward) and Right moves back
-  if (paragraph_rtl() && (key == FL_Left || key == FL_Right))
-    key = (key == FL_Left) ? FL_Right : FL_Left;
   Key_Func f;
   f = bound_key_function(key, state, global_key_bindings);
   if (!f) f = bound_key_function(key, state, key_bindings);

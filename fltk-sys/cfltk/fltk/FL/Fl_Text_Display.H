@@ -18,7 +18,7 @@
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: the declarations of the bidi hook, the paragraph direction
-// and the bidi layout.
+// and the bidi layout; on 2026-12-28: the cursor by screen order.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -555,8 +555,26 @@ protected:
   int bidi_find(Bidi_Line &line, double x, bool cursor) const;
   void bidi_draw(Bidi_Line &line, int Y) const;
   bool bidi_handle_vline(int mode, int lineStartPos, int lineLen, int Y, int x, int *ret) const;
-  bool bidi_x(int lineStartPos, int lineLen, int pos, int *x) const;
+  bool bidi_x(int lineStartPos, int lineLen, int pos, int *x, bool after = false) const;
+  int bidi_place_x(Bidi_Line &line, const Bidi_Piece &p, int off) const;
   int cursor_x_from_zero(int lineStartPos, int pos) const;
+
+  // The cursor by screen order (FerrisPad fork): the same file, at its end.
+  struct Bidi_Place;
+  int move_on_screen(int dir, bool word);
+  void place_cursor(int pos, bool after);
+  void place_cursor_near(int x);
+  bool ends_on_the_left(int start, int end) const;
+  int row_of(int pos, int *len) const;
+  bool row_is_cut(int start, int len) const;
+  int line_direction(int pos, int *start, int *end) const;
+  bool line_goes_left(int pos) const;
+  bool bidi_between(int from, int to) const;
+  int line_x(Bidi_Line *line, const Bidi_Place &at) const;
+  bool at_word(const Bidi_Line *line, Bidi_Place &at) const;
+  bool step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir) const;
+  void row_edge(const Bidi_Line *line, Bidi_Place &at, int dir) const;
+  bool next_row(Bidi_Place &at, int dir, int *inward, bool *turned);
 
   int handle_rmb(int readonly);
 
@@ -731,6 +749,11 @@ protected:
 
   // Paragraph direction (FerrisPad fork): 0 left to right, 1 right to left.
   int mParagraphRTL;
+
+  // Where directions meet, a position has two places on screen (FerrisPad
+  // fork): nonzero, the cursor stands at the end of the character before
+  // mCursorPos, and not at the start of the one after it.
+  int mCursorAfter;
 };
 
 #endif

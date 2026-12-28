@@ -3,9 +3,9 @@
 //
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
-// from code first written in Fl_Text_Display.cxx on 2026-12-20. It is under
-// the same license as FLTK, see the file "COPYING". Source of the changed
-// library: https://github.com/fedro86/fltk-sys-ferrispad
+// from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
+// 2026-12-28. It is under the same license as FLTK, see the file "COPYING".
+// Source of the changed library: https://github.com/fedro86/fltk-sys-ferrispad
 //
 // Fl_Text_Display.cxx includes this file at its end (it uses that file's
 // masks), so no build file lists it.
@@ -58,6 +58,9 @@
 // make of the piece alone. A selection inside a piece does not cut it: the
 // piece is drawn whole, clipped to each part (as FLTK does for STR #2531),
 // so Arabic letters keep joining across the selection's edge.
+//
+// The end of this file moves the cursor by screen order (Left, Right, and by
+// words), over the pieces of a layout.
 //
 // x coordinates in a layout are "from zero": from the text area's left edge,
 // before horizontal scrolling. A left-to-right paragraph starts at 0, a
@@ -791,7 +794,9 @@ bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
       *ret = int(line.width);
       break;
     case FIND_INDEX_FROM_ZERO:
-      *ret = lineStartPos + bidi_find(line, x, false);
+      // Up and Down: the place nearest to x. (FLTK takes the character there,
+      // which stands to the right of its place when it reads right to left.)
+      *ret = lineStartPos + bidi_find(line, x, true);
       break;
     default: // FIND_INDEX, FIND_CURSOR_INDEX
       *ret = lineStartPos + bidi_find(line, x - text_area.x + mHorizOffset,
@@ -800,27 +805,39 @@ bool Fl_Text_Display::bidi_handle_vline(int mode, int lineStartPos, int lineLen,
   return true;
 }
 
+/* The piece whose edge or inside the cursor stands at: the one that holds the
+ character at byte off, or, with after and at the line's end, the character
+ before it. -1 in an empty line. */
+static int bidi_piece_at(const Fl_Text_Display::Bidi_Line &line, int off, bool after) {
+  if (off == line.len) after = true;
+  if (off == 0) after = false;
+  for (int k = 0; k < line.nPieces; k++) {
+    const Fl_Text_Display::Bidi_Piece &p = line.pieces[k];
+    if (after ? p.start < off && off <= p.end : p.start <= off && off < p.end) return k;
+  }
+  return -1;
+}
+
+/* The x, from zero, of byte off of a piece. */
+int Fl_Text_Display::bidi_place_x(Bidi_Line &line, const Bidi_Piece &p, int off) const {
+  double a = bidi_advance(line, p, off);
+  return int(p.rtl() ? p.x + p.w - a : p.x + a);
+}
+
 /*
  The cursor's x, from zero, at buffer position pos in the visual line of
  lineLen bytes at lineStartPos. Returns false when FLTK's own path draws that
- line. The cursor sits at the leading edge of the character at pos, or, at
- the line's end, at the trailing edge of its last character.
+ line. The cursor sits at the leading edge of the character at pos, or, with
+ after and at the line's end, at the trailing edge of the one before it.
  */
-bool Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos, int *x) const {
+bool Fl_Text_Display::bidi_x(int lineStartPos, int lineLen, int pos, int *x, bool after) const {
   Bidi_Line *layout = bidi_layout(lineStartPos, lineLen);
   if (!layout) return false;
   Bidi_Line &line = *layout;
   int off = min(max(pos - lineStartPos, 0), line.len);
-  double d = mParagraphRTL ? text_area.w : 0; // an empty line: its start edge
-  for (int k = 0; k < line.nPieces; k++) {
-    const Bidi_Piece &p = line.pieces[k];
-    if (p.start <= off && (off < p.end || (off == p.end && off == line.len))) {
-      double a = bidi_advance(line, p, off);
-      d = p.rtl() ? p.x + p.w - a : p.x + a;
-      break;
-    }
-  }
-  *x = int(d);
+  int k = bidi_piece_at(line, off, after);
+  if (k < 0) *x = mParagraphRTL ? text_area.w : 0; // an empty line: its start edge
+  else *x = bidi_place_x(line, line.pieces[k], off);
   return true;
 }
 
@@ -829,8 +846,372 @@ int Fl_Text_Display::cursor_x_from_zero(int lineStartPos, int pos) const {
   int x, start, end;
   // line_end() can scan a very long line: only for a line laid out here
   if (bidi_line_bounds(lineStartPos, &start, &end) &&
-      bidi_x(lineStartPos, line_end(lineStartPos, true) - lineStartPos, pos, &x))
+      bidi_x(lineStartPos, line_end(lineStartPos, true) - lineStartPos, pos, &x, mCursorAfter != 0))
     return x;
   return handle_vline(GET_PREFIX_WIDTH, lineStartPos, pos - lineStartPos,
                       0, 0, 0, 0, 0, INT_MAX);
+}
+
+//
+// The cursor by screen order (FerrisPad T0229)
+// --------------------------------------------
+// Left always goes left on screen and Right right, over one visible character
+// at a time. A step crosses one character of a piece and leaves the cursor at
+// that character's far edge: at its end when the step went the way the
+// character reads, at its start otherwise. So where two directions meet, and a
+// position has two places on screen, the cursor stays next to the character it
+// crossed. mCursorAfter remembers it, and nothing else does: insert_position()
+// with another position and every edit clear it, and typing sets it.
+//
+// At a row's edge the cursor goes to the next row, or to the one before: in a
+// line that reads right to left the next one is what comes after the left
+// edge. Every other line, and every row that FLTK draws on its own path,
+// keeps FLTK's order of the file inside it.
+//
+
+/* A place of the cursor: at the character at pos, or after the one before it,
+ in the visual line of len bytes at row. */
+struct Fl_Text_Display::Bidi_Place {
+  int row, len;
+  int pos;
+  bool after;
+};
+
+static bool bidi_is_lam(unsigned c) { return c == 0x0644; }
+
+/* An alef that is always drawn in one shape with a lam before it. */
+static bool bidi_is_alef(unsigned c) {
+  return c == 0x0622 || c == 0x0623 || c == 0x0625 || c == 0x0627;
+}
+
+/* The byte after the visible character at byte i of s: FLTK's composed
+ character with its marks, or a lam with its alef. */
+static int bidi_next_character(const char *s, int i, int end) {
+  const char *e = s + end, *next = fl_utf8_next_composed_char(s + i, e);
+  if (next <= s + i || next > e) next = e;
+  int len;
+  if (bidi_is_lam(fl_utf8decode(s + i, e, &len))) {
+    const char *a = s + i + len;
+    unsigned c = 0;
+    while (a < e && bidi_is_mark(c = fl_utf8decode(a, e, &len)) && !bidi_is_invisible(c)) a += len;
+    if (a < e && bidi_is_alef(c)) next = a + len;
+  }
+  return (int)(bidi_skip_marks(next, e) - s);
+}
+
+/* Whether a visible character surely begins at byte i, whatever is before. */
+static bool bidi_begins_character(const char *s, int start, int i, int end) {
+  if (i <= start) return true;
+  unsigned c = fl_utf8decode(s + i, s + end, NULL);
+  if (bidi_is_mark(c) || c == 0x20E3 || (c >= 0x1F1E6 && c <= 0x1F1FF) ||
+      (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F))
+    return false;
+  const char *before = fl_utf8back(s + i - 1, s + start, s + end);
+  unsigned b = fl_utf8decode(before, s + end, NULL);
+  if (b == 0x200D) return false;
+  if (!bidi_is_alef(c)) return true;
+  while (before > s + start && bidi_is_mark(b) && !bidi_is_invisible(b)) {
+    before = fl_utf8back(before - 1, s + start, s + end);
+    b = fl_utf8decode(before, s + end, NULL);
+  }
+  return !bidi_is_lam(b);
+}
+
+/* The first byte of the visible character before byte i of s: always one that
+ bidi_next_character() stops at too. */
+static int bidi_previous_character(const char *s, int start, int i, int end) {
+  int at = i;
+  do {
+    at = (int)(fl_utf8back(s + at - 1, s + start, s + end) - s);
+  } while (!bidi_begins_character(s, start, at, end));
+  for (int next; (next = bidi_next_character(s, at, end)) < i; ) at = next;
+  return at;
+}
+
+/* Whether c gives a line no direction: a sign, or a digit of any script here. */
+static bool bidi_is_neutral(unsigned c) {
+  return bidi_is_sign(c) || (c >= 0x0660 && c <= 0x066C) || (c >= 0x06F0 && c <= 0x06F9);
+}
+
+/* Whether a word begins at pos, by FLTK's idea of a word. */
+static bool bidi_word_begins(const Fl_Text_Buffer *buffer, int pos) {
+  if (buffer->is_word_separator(pos)) return false;
+  while (pos > 0) {
+    pos = buffer->prev_char(pos);
+    if (!bidi_is_mark(buffer->char_at(pos))) return buffer->is_word_separator(pos);
+  }
+  return true;
+}
+
+/* The start and the length of the visual line that shows the cursor at pos. */
+int Fl_Text_Display::row_of(int pos, int *len) const {
+  int line, start = -1;
+  if (position_to_line(pos, &line)) start = mLineStarts[line];
+  if (start == -1) start = line_start(pos);
+  *len = line_end(start, true) - start;
+  return start;
+}
+
+/* Whether a row was wrapped inside a word: its end is the next row's start,
+ and the cursor shows there. */
+bool Fl_Text_Display::row_is_cut(int start, int len) const {
+  return mContinuousWrap && start + len < mBuffer->length() && !wrap_uses_character(start + len);
+}
+
+/* The direction of the logical line around pos: 1 right to left, 0 left to
+ right, -1 when no letter in it tells; then, and with 1, also its bounds.
+ A line over BIDI_MAX_LINE counts as left to right: FLTK draws it. */
+int Fl_Text_Display::line_direction(int pos, int *start, int *end) const {
+  if (bidi_line_bounds(pos, start, end)) {
+    if (mParagraphRTL) return 1;
+    int len = *end - *start;
+    if (len > 0 && mBuffer->byte_at(*end - 1) == '\r') len--;
+    char *text = mBuffer->text_range(*start, *start + len);
+    int *runs = (int*)malloc(sizeof(int) * 3 * (len + 1));
+    int n = (text && runs) ? bidi_hook_(text, len, 0, len, 0, runs, len) : 0;
+    // Only a right-to-left paragraph has nothing at level 0.
+    bool ltr = false, rtl = false;
+    for (int i = 0; i < n && n <= len; i++) {
+      if (runs[3*i+2] == 0) ltr = true;
+      else if (runs[3*i+2] & 1) rtl = true;
+    }
+    free(runs);
+    free(text);
+    if (rtl && !ltr) return 1;
+  }
+  int s = pos, e = pos, length = mBuffer->length();
+  while (e < length && mBuffer->byte_at(e) != '\n') {
+    if (e - pos >= BIDI_MAX_LINE || !bidi_is_neutral(mBuffer->char_at(e))) return 0;
+    do e++; while (e < length && bidi_is_continuation(mBuffer->byte_at(e)));
+  }
+  while (s > 0 && mBuffer->byte_at(s - 1) != '\n') {
+    do s--; while (s > 0 && bidi_is_continuation(mBuffer->byte_at(s)));
+    if (pos - s >= BIDI_MAX_LINE || !bidi_is_neutral(mBuffer->char_at(s))) return 0;
+  }
+  *start = s;
+  *end = e;
+  return -1;
+}
+
+/* Whether the line around pos goes on after its left edge: it reads right to
+ left. A line with no letter (an empty one, a number) does so when the lines
+ with letters above and below it do. */
+bool Fl_Text_Display::line_goes_left(int pos) const {
+  int start, end, a, b;
+  int d = line_direction(pos, &start, &end);
+  if (d >= 0) return d != 0;
+  bool found = false;
+  for (int p = start; p > 0; p = a) {
+    if (start - p >= BIDI_MAX_LINE || (d = line_direction(p - 1, &a, &b)) == 0) return false;
+    if (d > 0) { found = true; break; }
+  }
+  for (int p = end; p < mBuffer->length(); p = b) {
+    if (p - end >= BIDI_MAX_LINE || (d = line_direction(p + 1, &a, &b)) == 0) return false;
+    if (d > 0) { found = true; break; }
+  }
+  return found;
+}
+
+/* Whether a move of FLTK's own from one position to the other has to go by
+ screen order instead: it touches a line that may be laid out here, or leaves
+ one that goes left. */
+bool Fl_Text_Display::bidi_between(int from, int to) const {
+  int start, end, last = max(from, to);
+  for (int p = min(from, to); ; p++) {
+    if (bidi_line_bounds(p, &start, &end)) return true;
+    while (p < last && mBuffer->byte_at(p) != '\n') p++;
+    if (p >= last) break;
+  }
+  return line_goes_left(from);
+}
+
+/* Moves the place over one character of its row, to the left (dir -1) or to
+ the right (1). Returns false at the row's edge. line is the row's layout, or
+ NULL when FLTK draws it. */
+bool Fl_Text_Display::step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir) const {
+  if (!line) {
+    int next = dir < 0 ? mBuffer->prev_char_clipped(at.pos) : mBuffer->next_char(at.pos);
+    int end = at.row + at.len;
+    if (dir < 0 ? at.pos <= at.row : at.pos >= end || (next >= end && row_is_cut(at.row, at.len)))
+      return false;
+    at.pos = max(next, at.row);
+    at.after = false;
+    return true;
+  }
+  int off = min(at.pos - at.row, line->len);
+  int k = bidi_piece_at(*line, off, at.after);
+  if (k < 0) return false;
+  const Bidi_Piece *p = &line->pieces[k];
+  bool forward = (dir < 0) == (p->rtl() != 0);
+  if (off == (forward ? p->end : p->start)) {
+    k += dir;
+    if (k < 0 || k >= line->nPieces) return false;
+    p = &line->pieces[k];
+    forward = (dir < 0) == (p->rtl() != 0);
+    off = forward ? p->start : p->end;
+  }
+  off = forward ? bidi_next_character(line->str, off, p->end)
+                : bidi_previous_character(line->str, p->start, off, p->end);
+  if (forward && off == line->len && row_is_cut(at.row, at.len)) {
+    // That position shows in the next row: take the one of the character on
+    // the other side of this place.
+    k += dir;
+    if (k < 0 || k >= line->nPieces) return false;
+    p = &line->pieces[k];
+    forward = (dir < 0) != (p->rtl() != 0);
+    off = forward ? p->end : p->start;
+  }
+  at.pos = at.row + off;
+  at.after = forward;
+  return true;
+}
+
+/* Puts the place at the row's left edge (dir 1: from there a step goes right)
+ or at its right edge (dir -1). */
+void Fl_Text_Display::row_edge(const Bidi_Line *line, Bidi_Place &at, int dir) const {
+  bool cut = row_is_cut(at.row, at.len);
+  at.pos = at.row;
+  at.after = false;
+  if (!line) {
+    if (dir < 0) at.pos += at.len;
+    if (dir < 0 && cut) at.pos = max(mBuffer->prev_char_clipped(at.pos), at.row);
+    return;
+  }
+  if (line->nPieces == 0) return;
+  const Bidi_Piece &p = line->pieces[dir > 0 ? 0 : line->nPieces - 1];
+  at.after = (dir > 0) == (p.rtl() != 0);
+  at.pos += at.after ? p.end : p.start;
+  if (cut && at.after && p.end == line->len && !step_in_row(line, at, dir)) {
+    at.pos = at.row;
+    at.after = false;
+  }
+}
+
+/* The place's x, from zero. In a row that FLTK draws, where each step moves the
+ cursor to another position, that position is enough to tell two places. */
+int Fl_Text_Display::line_x(Bidi_Line *line, const Bidi_Place &at) const {
+  if (!line) return at.pos;
+  int off = min(at.pos - at.row, line->len);
+  int k = bidi_piece_at(*line, off, at.after);
+  return k < 0 ? 0 : bidi_place_x(*line, line->pieces[k], off);
+}
+
+/* Whether a word begins at this place on screen. The place then becomes the
+ word's start. */
+bool Fl_Text_Display::at_word(const Bidi_Line *line, Bidi_Place &at) const {
+  if (!line) return bidi_word_begins(mBuffer, at.pos);
+  int off = min(at.pos - at.row, line->len);
+  int k = bidi_piece_at(*line, off, at.after);
+  if (k < 0) return false;
+  const Bidi_Piece &p = line->pieces[k];
+  int word = -1;
+  if (off < p.end && bidi_word_begins(mBuffer, at.row + off)) word = off;
+  // the character on the other side, in the next piece
+  if (word < 0 && k > 0 && off == (p.rtl() ? p.end : p.start) && line->pieces[k-1].rtl())
+    word = line->pieces[k-1].start;
+  else if (word < 0 && k + 1 < line->nPieces && off == (p.rtl() ? p.start : p.end) &&
+           !line->pieces[k+1].rtl())
+    word = line->pieces[k+1].start;
+  if (word < 0 || !bidi_word_begins(mBuffer, at.row + word)) return false;
+  at.pos = at.row + word;
+  at.after = false;
+  return true;
+}
+
+/* Goes to the row that follows the left (dir -1) or the right edge of this
+ one, or returns false at an end of the text. Then *inward is the way from the
+ edge where the cursor enters it, and *turned tells that the new row reads the
+ other way. */
+bool Fl_Text_Display::next_row(Bidi_Place &at, int dir, int *inward, bool *turned) {
+  bool left = line_goes_left(at.row), forward = (dir < 0) == left;
+  if (forward ? at.row + at.len >= mBuffer->length() : at.row == 0) return false;
+  int len, next = forward ? skip_lines(at.row, 1, true)
+                          : row_of(mBuffer->prev_char_clipped(at.row), &len);
+  if (forward ? next <= at.row : next >= at.row) return false; // never twice the same row
+  bool newLine = mBuffer->byte_at(max(next, at.row) - 1) == '\n';
+  bool nextLeft = newLine ? line_goes_left(next) : left;
+  *turned = nextLeft != left;
+  // forward from its start edge, back from its end
+  *inward = (forward != nextLeft) ? 1 : -1;
+  at.row = next;
+  at.len = line_end(next, true) - next;
+  return true;
+}
+
+/* Moves the cursor to pos: to the character there, or after the one before. */
+void Fl_Text_Display::place_cursor(int pos, bool after) {
+  insert_position(pos);
+  if ((mCursorAfter != 0) == after) return;
+  mCursorAfter = after;
+  redisplay_range(mBuffer->prev_char_clipped(mCursorPos), mBuffer->next_char(mCursorPos));
+}
+
+/* When the cursor's position has two places on screen, takes the one nearer
+ to x (from zero). */
+void Fl_Text_Display::place_cursor_near(int x) {
+  int start, end, len, before, after;
+  if (!bidi_line_bounds(mCursorPos, &start, &end)) return;
+  int row = row_of(mCursorPos, &len);
+  if (bidi_x(row, len, mCursorPos, &before) && bidi_x(row, len, mCursorPos, &after, true))
+    place_cursor(mCursorPos, abs(x - after) < abs(x - before));
+}
+
+/* Whether the text from start to end has its end further left on screen. */
+bool Fl_Text_Display::ends_on_the_left(int start, int end) const {
+  int from, to, len, a, b;
+  if (bidi_line_bounds(start, &from, &to) && end <= to) {
+    int row = row_of(start, &len);
+    if (end <= row + len && bidi_x(row, len, start, &a) && bidi_x(row, len, end, &b, true))
+      return b < a;
+  }
+  return line_goes_left(start);
+}
+
+/*
+ Moves the cursor to the left (dir -1) or to the right (1) on screen, by one
+ visible character or to the next place where a word begins. Returns 0 when it
+ cannot move.
+ */
+int Fl_Text_Display::move_on_screen(int dir, bool word) {
+  if (!mBuffer) return 0;
+  // FLTK's own move first: with no right-to-left text near, it is the answer.
+  int from = mCursorPos;
+  bool after = mCursorAfter != 0;
+  if (word) dir < 0 ? previous_word() : next_word();
+  else dir < 0 ? move_left() : move_right();
+  if (!bidi_between(from, mCursorPos)) return mCursorPos != from;
+  place_cursor(from, after);
+
+  Bidi_Place at;
+  at.row = row_of(from, &at.len);
+  at.pos = from;
+  at.after = after;
+  Bidi_Line *line = bidi_layout(at.row, at.len);
+  int x = line_x(line, at); // in the first row
+  for (;;) {
+    while (step_in_row(line, at, dir)) {
+      if (word && !at_word(line, at)) continue;
+      // not to a place at the same x: a character without a width
+      if (line_x(line, at) == x) continue;
+      place_cursor(at.pos, at.after);
+      return 1;
+    }
+    int inward;
+    bool turned;
+    if (!next_row(at, dir, &inward, &turned)) {
+      if (!word) return 0;
+      row_edge(line, at, -dir); // the text's end: no word further on
+      if (line_x(line, at) == x) return 0;
+      place_cursor(at.pos, at.after);
+      return 1;
+    }
+    x = INT_MIN;
+    line = bidi_layout(at.row, at.len);
+    row_edge(line, at, inward);
+    // Where the direction turns, this key would only lead back.
+    if (!word || turned || at_word(line, at)) {
+      place_cursor(at.pos, at.after);
+      return 1;
+    }
+  }
 }
