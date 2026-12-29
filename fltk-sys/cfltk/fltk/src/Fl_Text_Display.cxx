@@ -1315,9 +1315,12 @@ void Fl_Text_Display::display_insert() {
    horizontal */
   if (!position_to_xy( mCursorPos, &X, &Y )) {
     // FerrisPad fork: in a long wrapped text, rows out of view are estimated, not
-    // counted. If that missed the cursor, go to its row and not to a number.
+    // counted. Go to the cursor's row and not to a number if that is far, since
+    // the walk to the number is slow, or if the number missed the cursor.
     int row, rowsAbove = mCursorPos < mFirstChar ? 0 : max(0, mNVisibleLines-2);
-    scroll_(topLine, hOffset);
+    if (!mContinuousWrap || buffer()->length() <= 16384 ||
+        abs(topLine - mTopLineNum) < mNVisibleLines)
+      scroll_(topLine, hOffset);
     if (mContinuousWrap && (!position_to_line(mCursorPos, &row) || row > max(0, mNVisibleLines-2)))
       top_row(rewind_lines(line_start(mCursorPos), rowsAbove));
     topLine = mTopLineNum;

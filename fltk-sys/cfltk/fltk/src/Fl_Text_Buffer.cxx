@@ -13,6 +13,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
+// a change of the tab distance is not an edit.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -687,26 +694,16 @@ void Fl_Text_Buffer::canUndo(char flag)
 
 
 /*
- Change the tab width. This will cause a couple of callbacks and a complete
- redisplay.
- Matt: I am not entirely sure why we need to trigger callbacks because
- tabs are only a graphical hint, not changing any text at all, but I leave
- this in here for back compatibility.
+ Change the tab width. The modify callbacks get the whole text as restyled.
  */
 void Fl_Text_Buffer::tab_distance(int tabDist)
 {
-  /* First call the pre-delete callbacks with the previous tab setting
-   still active. */
-  call_predelete_callbacks(0, mLength);
-
-  /* Change the tab setting */
+  // FerrisPad fork: the displays lay the rows out again, and nothing more. FLTK
+  // told them that the whole text was deleted and put back, which lost the
+  // cursor and the place in the text.
+  if (tabDist == mTabDist) return;
   mTabDist = tabDist;
-
-  /* Force any display routines to redisplay everything (unfortunately,
-   this means copying the whole buffer contents to provide "deletedText" */
-  const char *deletedText = text();
-  call_modify_callbacks(0, mLength, mLength, 0, deletedText);
-  free((void *) deletedText);
+  call_modify_callbacks(0, 0, 0, mLength, 0);
 }
 
 

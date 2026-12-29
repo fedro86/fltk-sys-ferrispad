@@ -15,6 +15,7 @@ pub fn build(manifest_dir: &Path, target_triple: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed=cfltk/include");
     println!("cargo:rerun-if-changed=cfltk/src");
     // FerrisPad fork: the changed FLTK sources
+    println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Buffer.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Display_bidi.cxx");
     println!("cargo:rerun-if-changed=cfltk/fltk/src/Fl_Text_Editor.cxx");

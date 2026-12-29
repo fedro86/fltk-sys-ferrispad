@@ -102,10 +102,15 @@ it works:
   the number, which is another place in a wrapped text.
 - `show_insert_position()` shows the cursor in three cases where FLTK can miss it.
   In a wrapped text over 16 KB FLTK goes to an estimated row number: if the
-  cursor is not there, the view goes to the cursor's row. And when the rows it
+  cursor is not there, the view goes to the cursor's row, and at once if that is
+  more than a window away: the walk to a far row number is slow. And when the rows it
   comes to are too short for the horizontal offset, FLTK corrects the offset and
   goes back to the old top row: now it stays. And when the rows it leaves limit
   that offset, FLTK went on with the old one, past a cursor at a row's start.
+- `Fl_Text_Buffer::tab_distance()` reports the text as restyled, and nothing if
+  the distance is the same. FLTK reports all of it as deleted and put back: the
+  cursor went to the start, and the view to another place. A display that wraps
+  at a column or a pixel does not count its rows again after it.
 - A line end, a space or a tab is never part of a composed character
   (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
   FLTK a zero-width joiner next to a newline ties the two together, and the
@@ -118,13 +123,14 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1875 / −71 lines (licence notices included):
+The patch touches 15 files, +1893 / −88 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1404, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +109 / −3 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +168 / −33 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +172 / −34 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +13 / −16 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
@@ -133,7 +139,7 @@ The patch touches 14 files, +1875 / −71 lines (licence notices included):
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
-| `fltk-sys/build/source.rs` | +10 |
+| `fltk-sys/build/source.rs` | +11 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +8 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
 
@@ -147,7 +153,7 @@ The upstream licenses apply unchanged, to the code and to the patch:
   linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
   changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
   section 2(b) that the changed files "carry prominent notices stating
-  that you changed the files and the date of any change". The nine FLTK
+  that you changed the files and the date of any change". The ten FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
   for fltk-sys's own patch, see *Where it starts from*), and the new file,
   `src/Fl_Text_Display_bidi.cxx`, says that it is not part of FLTK. A
