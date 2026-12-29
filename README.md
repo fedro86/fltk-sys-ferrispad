@@ -111,15 +111,6 @@ it works:
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
-<<<<<<< HEAD
-- After an undo or a redo, the next change of a `Fl_Text_Buffer` begins an undo
-  action of its own, and so always clears the redo list. In FLTK it can join the
-  action before, and the list stays: redo then applies an action made for another
-  text, and damages the text.
-- cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
-
-The patch touches 15 files, +2094 / −86 lines (licence notices included):
-=======
 - On Linux, a text display whose buffer holds an Arabic letter has rows as high
   as its letters need, each one measured with its own vowel marks
   (`src/Fl_Text_Display_arabic.cxx`, whose head says how), and as it had when
@@ -130,10 +121,13 @@ The patch touches 15 files, +2094 / −86 lines (licence notices included):
   letter nothing changes, and Windows and macOS never look for one.
   `same_rows_as()` gives two displays side by side the same rows.
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
+- After an undo or a redo, the next change of a `Fl_Text_Buffer` begins an undo
+  action of its own, and so always clears the redo list. In FLTK it can join the
+  action before, and the list stays: redo then applies an action made for another
+  text, and damages the text.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 16 files, +2547 / −83 lines (licence notices included):
->>>>>>> 1.5.24-ferrispad.33
+The patch touches 17 files, +2570 / −89 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
@@ -143,30 +137,17 @@ The patch touches 16 files, +2547 / −83 lines (licence notices included):
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +124 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
-<<<<<<< HEAD
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +22 / −6 |
-| `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
-| `fltk-sys/src/text.rs` | +18 |
-| `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
-| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +13 |
-=======
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +45 |
->>>>>>> 1.5.24-ferrispad.33
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +21 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +20 |
 | `fltk-sys/src/text.rs` | +19 |
-| `fltk-sys/build/source.rs` | +12 |
+| `fltk-sys/build/source.rs` | +13 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
-<<<<<<< HEAD
-| `fltk-sys/build/source.rs` | +11 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +8 |
-| `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
-=======
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +8 |
->>>>>>> 1.5.24-ferrispad.33
 
 ## Licenses
 
