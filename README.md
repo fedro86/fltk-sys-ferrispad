@@ -96,6 +96,15 @@ it works:
 - Up and Down keep their column in a right-to-left paragraph that is scrolled.
   An x left of the text area is negative there, and FLTK takes a negative kept x
   for none.
+- When the rows are laid out again (another text size, width, wrap mode or width
+  of the line numbers) and no scroll was asked for, the text at the top of the
+  view stays there, and the top row's number is worked out from it. FLTK keeps
+  the number, which is another place in a wrapped text.
+- `show_insert_position()` shows the cursor in two cases where FLTK can miss it.
+  In a wrapped text over 16 KB FLTK goes to an estimated row number: if the
+  cursor is not there, the view goes to the cursor's row. And when the rows it
+  comes to are too short for the horizontal offset, FLTK corrects the offset and
+  goes back to the old top row: now it stays.
 - A line end, a space or a tab is never part of a composed character
   (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
   FLTK a zero-width joiner next to a newline ties the two together, and the
@@ -108,13 +117,13 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1820 / −68 lines (licence notices included):
+The patch touches 14 files, +1874 / −71 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1404, new |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +100 / −3 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +122 / −30 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +109 / −3 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +167 / −33 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |

@@ -20,6 +20,7 @@
 // and 2026-12-27: the declarations of the bidi hook, the paragraph direction
 // and the bidi layout; on 2026-12-28: horizontal scrolling in a right-to-left
 // paragraph, the cursor by screen order, and where a press drags text.
+// Also on 2026-12-29: the text at the top of the view.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -590,6 +591,9 @@ protected:
 
   void clear_rect(int style, int x, int y, int width, int height) const;
   void display_insert();
+  // The text at the top (FerrisPad fork): see the end of src/Fl_Text_Display.cxx.
+  int top_text_row();
+  void top_row(int rowStart);
 
   void offset_line_starts(int newTopLineNum);
 
@@ -765,6 +769,11 @@ protected:
   // fork): nonzero, the cursor stands at the end of the character before
   // mCursorPos, and not at the start of the one after it.
   int mCursorAfter;
+
+  // The text at the top of the view since the last scroll or edit, -1 for none
+  // yet (FerrisPad fork). When the rows are laid out again, mFirstChar is the
+  // start of the row that has it: rounding to a row's start does not add up.
+  int mTopText;
 };
 
 #endif
