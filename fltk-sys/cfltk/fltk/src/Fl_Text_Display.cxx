@@ -23,6 +23,8 @@
 // characters are shown as small signs; rows have room for Arabic letters
 // (Fl_Text_Display_arabic.cxx); and find_x() starts near the character it looks
 // for.
+// Also on 2026-12-29: rows that are laid out again keep the text at the top of
+// the view, and the cursor that is to be shown is shown.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -186,6 +188,7 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mKeptY = mWantedY = -1;       // FerrisPad fork
   mSameRows = NULL;             // FerrisPad fork
   mCursorAfter = 0;             // FerrisPad fork
+  mTopText = -1;                // FerrisPad fork
 
   mHScrollBar = new Fl_Scrollbar(0,0,1,1);
   mHScrollBar->callback((Fl_Callback*)h_scrollbar_cb, this);
@@ -587,6 +590,9 @@ void Fl_Text_Display::recalc_display() {
   // to determine line wrapping.
   // Note: active since Oct 25, 2017: commit eb772d027d (svn r12526)
 
+  // FerrisPad fork: no scroll was asked for, so the text at the top stays there
+  bool keepTop = mTopLineNumHint == mTopLineNum;
+
   // force _first_ calculation in loop (STR #3412)
   int oldTAWidth = -1; // was: text_area.w (before STR #3412)
 
@@ -616,7 +622,7 @@ void Fl_Text_Display::recalc_display() {
     if (mContinuousWrap && !mWrapMarginPix && text_area.w != oldTAWidth) {
 
       int oldFirstChar = mFirstChar;
-      mFirstChar = line_start(mFirstChar);
+      mFirstChar = top_text_row(); // FerrisPad fork
       mTopLineNum = count_lines(0, mFirstChar, true)+1;
       mNBufferLines = mTopLineNum-1 + count_lines(mFirstChar, buffer()->length(), true);
       absolute_top_line_number(oldFirstChar);
@@ -739,6 +745,8 @@ void Fl_Text_Display::recalc_display() {
   }
 
 
+  if (keepTop) mTopLineNumHint = mTopLineNum; // FerrisPad fork: the row's new number
+
   // user request to change viewport
   if (mTopLineNumHint != mTopLineNum || mHorizOffsetHint != mHorizOffset)
     scroll_(mTopLineNumHint, mHorizOffsetHint);
@@ -763,7 +771,7 @@ void Fl_Text_Display::recalc_display() {
   // in case horizontal offset is now greater than longest line
   int maxhoffset = max(0, longest_vline()-text_area.w);
   if (mHorizOffset > maxhoffset)
-    scroll_(mTopLineNumHint, maxhoffset);
+    scroll_(mTopLineNum, maxhoffset); // FerrisPad fork: not back to the row before display_insert()
 
   mTopLineNumHint = mTopLineNum;
   mHorizOffsetHint = mHorizOffset;
@@ -1026,8 +1034,10 @@ void Fl_Text_Display::wrap_mode(int wrap, int wrapMargin) {
     /* changing wrap margins or changing from wrapped mode to non-wrapped
      can leave the character at the top no longer at a line start, and/or
      change the line number */
-    mFirstChar = line_start(mFirstChar);
+    bool keepTop = mTopLineNumHint == mTopLineNum; // FerrisPad fork
+    mFirstChar = top_text_row(); // FerrisPad fork
     mTopLineNum = count_lines(0, mFirstChar, true) + 1;
+    if (keepTop) mTopLineNumHint = mTopLineNum; // FerrisPad fork
 
     reset_absolute_top_line_number();
 
@@ -1331,7 +1341,17 @@ void Fl_Text_Display::display_insert() {
    to scroll to, otherwise, do the vertical scrolling first, then the
    horizontal */
   if (!position_to_xy( mCursorPos, &X, &Y )) {
-    scroll_(topLine, hOffset);
+    // FerrisPad fork: in a long wrapped text, rows out of view are estimated, not
+    // counted. Go to the cursor's row and not to a number if that is far, since
+    // the walk to the number is slow, or if the number missed the cursor.
+    int row, rowsAbove = mCursorPos < mFirstChar ? 0 : max(0, mNVisibleLines-2);
+    if (!mContinuousWrap || buffer()->length() <= 16384 ||
+        abs(topLine - mTopLineNum) < mNVisibleLines)
+      scroll_(topLine, hOffset);
+    if (mContinuousWrap && (!position_to_line(mCursorPos, &row) || row > max(0, mNVisibleLines-2)))
+      top_row(rewind_lines(line_start(mCursorPos), rowsAbove));
+    topLine = mTopLineNum;
+    hOffset = mHorizOffset; // scroll_() limits it by the rows it leaves
     if (!position_to_xy( mCursorPos, &X, &Y )) {
 #ifdef DEBUG
       printf ("*** display_insert/position_to_xy # GIVE UP !\n"); fflush(stdout);
@@ -1867,6 +1887,9 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
     else if (pos < oldFirstChar)
       textD->reset_absolute_top_line_number();
   }
+
+  if ( nInserted != 0 || nDeleted != 0 )
+    textD->mTopText = -1; // FerrisPad fork: a position in the text before the edit
 
   /* Update the line count for the whole buffer */
   textD->mNBufferLines += linesInserted - linesDeleted;
@@ -2943,6 +2966,7 @@ void Fl_Text_Display::offset_line_starts( int newTopLineNum ) {
   /* If there was no offset, nothing needs to be changed */
   if ( lineDelta == 0 )
     return;
+  mTopText = -1; // FerrisPad fork
 
   /* Find the new value for mFirstChar by counting lines from the nearest
    known line start (start or end of buffer, or the closest value in the
@@ -4629,6 +4653,28 @@ double Fl_Text_Display::col_to_x(double col) const
     x_to_col(0);
   }
   return col*mColumnScale;
+}
+
+// FerrisPad fork: the text at the top of the view
+
+/* The start of the row that has the text at the top, for rows that are laid out
+ again. */
+int Fl_Text_Display::top_text_row() {
+  if (mTopText < 0) mTopText = mFirstChar;
+  return line_start(mTopText);
+}
+
+/* Scrolls to the row that starts at rowStart, and works out its number from it. */
+void Fl_Text_Display::top_row(int rowStart) {
+  int oldFirstChar = mFirstChar;
+  mTopText = -1;
+  mFirstChar = rowStart;
+  calc_line_starts(0, mNVisibleLines);
+  calc_last_char();
+  mTopLineNum = count_lines(0, mFirstChar, true) + 1;
+  mNBufferLines = mTopLineNum-1 + count_lines(mFirstChar, buffer()->length(), true);
+  absolute_top_line_number(oldFirstChar);
+  damage(FL_DAMAGE_EXPOSE);
 }
 
 // FerrisPad fork: the layout of lines with right-to-left text
