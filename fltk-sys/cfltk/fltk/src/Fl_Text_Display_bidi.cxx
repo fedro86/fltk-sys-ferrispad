@@ -4,7 +4,7 @@
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
 // from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
-// 2026-12-28. It is under the same license as FLTK, see the file "COPYING".
+// 2026-12-28 and 2026-12-29. It is under the same license as FLTK, see the file "COPYING".
 // Source of the changed library: https://github.com/fedro86/fltk-sys-ferrispad
 //
 // Fl_Text_Display.cxx includes this file at its end (it uses that file's
@@ -688,7 +688,8 @@ static const char *bidi_skip_letter(const char *s, const char *end) {
  the main font, so its width is what the text gets wider by when it is there.
 
  This measures the text of the piece up to a little after upTo, one to four
- times.
+ times. Windows needs none of this: it tells the places in the whole piece
+ (Fl_Graphics_Driver::place_in_text()).
  */
 double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
   if (upTo <= p.start) return 0;
@@ -698,6 +699,14 @@ double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int u
   const char *letter = bidi_skip_signs(start, end);
   const char *to = bidi_skip_marks(s + upTo, end);
   if (to >= end) return p.w;
+
+  // Windows tells the place in the whole piece, also inside a ligature.
+  int tail = bidi_override(line, p, (int)(to - s), p.end, 0, 0); // 3 bytes at each end
+  int drawn = bidi_override(line, p, p.start, p.end, 0, 0);
+  string_width("", 0, p.style); // sets the style's font
+  double place = fl_graphics_driver->place_in_text(bidi_buf, drawn, drawn - (tail ? tail - 3 : 3));
+  if (place >= 0) return place < p.w ? place : p.w;
+
   bool signsOnly = to <= letter;
 
   // The spaces around upTo (a piece neither starts nor ends with one), and

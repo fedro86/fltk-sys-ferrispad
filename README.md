@@ -102,25 +102,31 @@ it works:
 - `Fl_Graphics_Driver::draw_on_baseline()` draws text of any fallback font
   on the current font's baseline. Only the Cairo driver (Linux) needs its
   own version.
+- `Fl_Graphics_Driver::place_in_text()` tells where a character stands in a
+  text as the whole text is drawn, also inside a ligature. Only the GDI driver
+  (Windows) can. The text display uses it for the cursor, clicks and the
+  selection inside right-to-left text; elsewhere it measures parts of the text.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1792 / −67 lines (licence notices included):
+The patch touches 16 files, +1850 / −67 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1380, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1389, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +99 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +119 / −29 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
 | `fltk-sys/src/text.rs` | +18 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +16 |
-| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +13 |
+| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +20 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +9 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
-| `fltk-sys/build/source.rs` | +10 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +8 |
+| `fltk-sys/cfltk/fltk/src/drivers/GDI/Fl_GDI_Graphics_Driver_font.cxx` | +31 |
+| `fltk-sys/build/source.rs` | +12 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |
+| `fltk-sys/cfltk/fltk/src/drivers/GDI/Fl_GDI_Graphics_Driver.H` | +8 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +7 |
 
 ## Licenses
