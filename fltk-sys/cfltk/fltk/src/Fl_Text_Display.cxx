@@ -1321,6 +1321,7 @@ void Fl_Text_Display::display_insert() {
     if (mContinuousWrap && (!position_to_line(mCursorPos, &row) || row > max(0, mNVisibleLines-2)))
       top_row(rewind_lines(line_start(mCursorPos), rowsAbove));
     topLine = mTopLineNum;
+    hOffset = mHorizOffset; // scroll_() limits it by the rows it leaves
     if (!position_to_xy( mCursorPos, &X, &Y )) {
 #ifdef DEBUG
       printf ("*** display_insert/position_to_xy # GIVE UP !\n"); fflush(stdout);
