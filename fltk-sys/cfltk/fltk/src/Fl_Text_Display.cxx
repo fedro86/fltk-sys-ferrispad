@@ -19,7 +19,8 @@
 // go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end; on
 // 2026-12-28: a right-to-left paragraph scrolls horizontally from its right
 // edge, and where directions meet, the cursor's side of its position; there, a
-// press drags text only from a place drawn as selected.
+// press drags text only from a place drawn as selected; and the bidi control
+// characters are shown as small signs.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -84,6 +85,8 @@
 #define TEXT_ONLY_MASK    0x2000
 #define STYLE_LOOKUP_MASK   0xff
 #define ON_BASELINE_MASK  0x4000 // FerrisPad fork: fallback fonts on the main font's baseline
+#define SIGN_MASK         0x8000 // FerrisPad fork: the text is one bidi control
+#define NAMED_MASK       0x10000 // FerrisPad fork: the text may have bidi controls in it
 
 /* Maximum displayable line length (how many characters will fit across the
  widest window).  This amount of memory is temporarily allocated from the
@@ -93,6 +96,13 @@
 static int max( int i1, int i2 );
 static int min( int i1, int i2 );
 static int countlines( const char *string );
+
+// FerrisPad fork: the signs of the bidi controls, in Fl_Text_Display_bidi.cxx
+static const char *bidi_control(const char *s, const char *end, int *len);
+static void bidi_draw_sign(const char *s, int n, int x, int baseline);
+static double bidi_named_width(const char *s, int n);
+static void bidi_draw_named(const char *s, int n, int x, int y);
+static double bidi_wrap_width(const char *s, int n);
 
 /* The variables below are used in a timer event to allow smooth
  scrolling of the text area when the pointer has left the area. */
@@ -2158,6 +2168,7 @@ int Fl_Text_Display::handle_vline(
   // In DRAW_LINE mode, the first iteration of the loop will draw all
   // backgrounds. The second iteration will draw the text, so that text
   // overlapping background color changes will not be clipped.
+  int named = 0, controlLen; // FerrisPad fork: NAMED_MASK from the first bidi control on
   for (int loop=1; loop<=2; loop++) {
     int mask = (loop==1) ? BG_ONLY_MASK : TEXT_ONLY_MASK;
     startX = X;
@@ -2186,6 +2197,7 @@ int Fl_Text_Display::handle_vline(
       currChar = lineStr[i]; // one byte is enough to handele tabs and other cases
       int len = fl_utf8len1(currChar);
       if (len<=0) len = 1; // OUCH!
+      if (bidi_control(lineStr+i, lineStr+lineLen, &controlLen)) named = NAMED_MASK; // FerrisPad fork
       charStyle = position_style(lineStartPos, lineLen, i);
       if (charStyle!=style || currChar=='\t' || prevChar=='\t') {
         // draw a segment whenever the style changes or a Tab is found
@@ -2208,27 +2220,27 @@ int Fl_Text_Display::handle_vline(
         } else {
           // draw the text segment from the previous style change up to this point
           if ( (style&0xff)==(charStyle&0xff)) {
-            w = string_width( lineStr+startStyle, i-startStyle, style ) - startX + styleX;
+            w = string_width( lineStr+startStyle, i-startStyle, style|named ) - startX + styleX;
           } else {
-            w = string_width( lineStr+startIndex, i-startIndex, style );
+            w = string_width( lineStr+startIndex, i-startIndex, style|named );
           }
           if (mode==DRAW_LINE) {
             if (startIndex!=startStyle) {
               fl_push_clip(int(startX), Y, int(w)+1, mMaxsize);
-              draw_string( style|mask, int(styleX), Y, int(startX+w), lineStr+startStyle, i-startStyle );
+              draw_string( style|mask|named, int(styleX), Y, int(startX+w), lineStr+startStyle, i-startStyle );
               fl_pop_clip();
             } else {
-              draw_string( style|mask, int(startX), Y, int(startX+w), lineStr+startIndex, i-startIndex );
+              draw_string( style|mask|named, int(startX), Y, int(startX+w), lineStr+startIndex, i-startIndex );
             }
           }
           if (mode==FIND_INDEX && startX+w>rightClip) {
             // find x pos inside block
             int di;
             if (startIndex!=startStyle) {
-              di = find_x(lineStr+startStyle, i-startStyle, style, -int(rightClip-styleX)); // STR #2788
+              di = find_x(lineStr+startStyle, i-startStyle, style|named, -int(rightClip-styleX)); // STR #2788
               di = lineStartPos + startStyle + di;
             } else {
-              di = find_x(lineStr+startIndex, i-startIndex, style, -int(rightClip-startX)); // STR #2788
+              di = find_x(lineStr+startIndex, i-startIndex, style|named, -int(rightClip-startX)); // STR #2788
               di = lineStartPos + startIndex + di;
             }
             free(lineStr);
@@ -2263,25 +2275,25 @@ int Fl_Text_Display::handle_vline(
         return lineStartPos + startIndex + ( rightClip-startX>w ? 1 : 0 );
       }
     } else {
-      w = string_width( lineStr+startIndex, i-startIndex, style );
+      w = string_width( lineStr+startIndex, i-startIndex, style|named );
       if (mode==DRAW_LINE) {
         // STR 2531
         if (startIndex!=startStyle) {
           fl_push_clip(int(startX), Y, int(w)+1, mMaxsize);
-          draw_string( style|mask, int(styleX), Y, int(startX+w), lineStr+startStyle, i-startStyle );
+          draw_string( style|mask|named, int(styleX), Y, int(startX+w), lineStr+startStyle, i-startStyle );
           fl_pop_clip();
         } else {
-          draw_string( style|mask, int(startX), Y, int(startX+w), lineStr+startIndex, i-startIndex );
+          draw_string( style|mask|named, int(startX), Y, int(startX+w), lineStr+startIndex, i-startIndex );
         }
       }
       if (mode==FIND_INDEX) {
         // find x pos inside block
         int di;
         if (startIndex!=startStyle) {
-          di = find_x(lineStr+startStyle, i-startStyle, style, -int(rightClip-styleX)); // STR #2788
+          di = find_x(lineStr+startStyle, i-startStyle, style|named, -int(rightClip-styleX)); // STR #2788
           di = lineStartPos + startStyle + di;
         } else {
-          di = find_x(lineStr+startIndex, i-startIndex, style, -int(rightClip-startX)); // STR #2788
+          di = find_x(lineStr+startIndex, i-startIndex, style|named, -int(rightClip-startX)); // STR #2788
           di = lineStartPos + startIndex + di;
         }
         free(lineStr);
@@ -2510,7 +2522,16 @@ void Fl_Text_Display::draw_string(int style,
     static int can_leak = Fl::screen_driver()->text_display_can_leak();
     // Clip top and bottom only. Add margin to avoid clipping horizontally
     if (can_leak) fl_push_clip(x(), Y, w(), mMaxsize);
-    if (style & ON_BASELINE_MASK) // FerrisPad fork
+    // FerrisPad fork: the signs first, before any other way to draw text: nothing
+    // else shows a bidi control
+    if (style & SIGN_MASK) {
+      // in the plain text's color: a sign in a pale comment has to be seen
+      if (!(style & PRIMARY_MASK)) fl_color( active_r() ? textcolor() : fl_inactive(textcolor()) );
+      bidi_draw_sign( string, nChars, X, baseline );
+    }
+    else if (style & NAMED_MASK)
+      bidi_draw_named( string, nChars, X, baseline );
+    else if (style & ON_BASELINE_MASK) // FerrisPad fork
       fl_graphics_driver->draw_on_baseline( string, nChars, X, baseline );
     else
       fl_draw( string, nChars, X, baseline);
@@ -2800,6 +2821,7 @@ double Fl_Text_Display::string_width( const char *string, int length, int style 
     fsize = textsize();
   }
   fl_font( font, fsize );
+  if (style & NAMED_MASK) return bidi_named_width( string, length ); // FerrisPad fork
   return fl_width( string, length );
 }
 
@@ -3698,6 +3720,7 @@ void Fl_Text_Display::wrapped_line_counter(Fl_Text_Buffer *buf, int startPos,
   double width;
   int nLines = 0;
   unsigned int c;
+  bool signs = false; // FerrisPad fork: whether this row has a bidi control, up to p
 
   /* Set the wrap margin to the wrap column or the view width */
   if (mWrapMarginPix != 0) {
@@ -3745,6 +3768,7 @@ void Fl_Text_Display::wrapped_line_counter(Fl_Text_Buffer *buf, int startPos,
       lineStart = p1;
       colNum = 0;
       width = 0;
+      signs = false; // FerrisPad fork
     } else {
       const char *s = buf->address(p);
       colNum++;
@@ -3752,6 +3776,8 @@ void Fl_Text_Display::wrapped_line_counter(Fl_Text_Buffer *buf, int startPos,
       // some platforms, the width is a floating point value and depends on the
       // previous character as well.
       width += measure_proportional_character(s, (int)width, p+styleBufOffset);
+      int len;
+      if (bidi_control(s, s + fl_utf8len1(*s), &len)) signs = true; // FerrisPad fork
     }
 
     /* If character exceeded wrap margin, find the break point and wrap there */
@@ -3784,7 +3810,8 @@ void Fl_Text_Display::wrapped_line_counter(Fl_Text_Buffer *buf, int startPos,
           width = measure_proportional_character(s, 0, p+styleBufOffset);
         }
       }
-      if (p >= maxPos) {
+      // FerrisPad fork: with a sign, first see below whether the rest fits in a row
+      if (p >= maxPos && !(signs && newLineStart <= maxPos)) {
         *retPos = maxPos;
         *retLines = maxPos < newLineStart ? nLines : nLines + 1;
         *retLineStart = maxPos < newLineStart ? lineStart : newLineStart;
@@ -3800,6 +3827,17 @@ void Fl_Text_Display::wrapped_line_counter(Fl_Text_Buffer *buf, int startPos,
         return;
       }
       lineStart = newLineStart;
+      // FerrisPad fork: count the next row from its first character, as a call that
+      // begins there does. FLTK takes the width of another character for it, or does
+      // not see that the rest is too wide for one row. Signs differ more in width than
+      // letters, so rows would not begin where line_start() says. Without a sign FLTK's
+      // way stays.
+      if (signs) {
+        signs = false;
+        colNum = 0;
+        width = 0;
+        p = buf->prev_char(newLineStart);
+      }
     }
   }
 
@@ -3845,6 +3883,12 @@ double Fl_Text_Display::measure_proportional_character(const char *s, int xPix, 
   int charLen = fl_utf8len1(*s), style = 0;
   if (mStyleBuffer) {
     style = mStyleBuffer->byte_at(pos);
+  }
+  // FerrisPad fork: a bidi control takes the room of its sign
+  int controlLen;
+  if (bidi_control(s, s + charLen, &controlLen)) {
+    string_width("", 0, style); // sets the style's font
+    return bidi_wrap_width(s, controlLen);
   }
   return string_width(s, charLen, style);
 }

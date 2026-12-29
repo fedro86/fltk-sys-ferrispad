@@ -66,7 +66,12 @@ it works:
   from its right edge: `scroll()`'s offset counts from there, and the
   scrollbar starts at its right end. For left-to-right paragraphs the offset
   is what it was.
-- A line with no character that can be right to left, in a
+- The 12 bidi control characters (U+202A to U+202E, U+2066 to U+2069, U+200E,
+  U+200F, U+061C) have no shape in a font. They are shown as small signs: a box
+  with the control's name, or a small flag for the last three, the marks. The
+  text itself does not change. In a line that FLTK's own code draws, below, the
+  sign is the name in guillemets. Word wrap counts the signs' widths.
+- A line with no bidi control and no character that can be right to left, in a
   paragraph that is not right-to-left, never calls the hook and is drawn
   by FLTK's unchanged code.
 - The callback's runs are checked before they are used: a line with bad
@@ -112,13 +117,13 @@ it works:
   text, and damages the text.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 15 files, +1843 / −74 lines (licence notices included):
+The patch touches 15 files, +2094 / −86 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1404, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1599, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +100 / −3 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +122 / −30 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +178 / −42 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +22 / −6 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +22 |
