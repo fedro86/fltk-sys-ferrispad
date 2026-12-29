@@ -15,7 +15,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27:
-// draw_on_baseline().
+// draw_on_baseline(); on 2026-12-28: text_ink().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -1410,6 +1410,29 @@ void Fl_Cairo_Graphics_Driver::draw_on_baseline(const char *str, int n, int x, i
   on_baseline_ = true;
   draw(str, n, x, y);
   on_baseline_ = false;
+}
+
+
+/* FerrisPad fork: measures the ink, once per text, font and size. The ascent and
+ descent of the font that Pango takes leave far more room than its letters use. */
+void Fl_Cairo_Graphics_Driver::text_ink(const char *str, int &above, int &below) {
+  Fl_Cairo_Font_Descriptor *fd = (Fl_Cairo_Font_Descriptor*)font_descriptor();
+  unsigned long long key = 0xCBF29CE484222325ULL; // the FNV-1a hash of the text
+  for (const char *c = str; *c; c++) key = (key ^ (unsigned char)*c) * 0x100000001B3ULL;
+  if (!fd->ink_above.find(key)) {
+    pango_layout_set_text(pango_layout_, str, -1);
+    PangoRectangle ink;
+    pango_layout_get_extents(pango_layout_, &ink, NULL);
+    int baseline = pango_layout_get_baseline(pango_layout_);
+    // where draw_on_baseline() puts the baseline, below y
+    double y = fd->ascent + fd->descent - fd->line_height;
+    // One more pixel: Pango rounds the ink of a hinted letter to whole pixels,
+    // and its smoothed edge can go over that.
+    fd->ink_above.add(key, 1 + (int)ceil((baseline - ink.y - y) / PANGO_SCALE));
+    fd->ink_below.add(key, 1 + (int)ceil((ink.y + ink.height - baseline + y) / PANGO_SCALE));
+  }
+  above = *fd->ink_above.find(key);
+  below = *fd->ink_below.find(key);
 }
 
 

@@ -17,10 +17,11 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-20
 // and 2026-12-27: lines with right-to-left text, and right-to-left paragraphs,
 // go to the bidi layout of Fl_Text_Display_bidi.cxx, included at the end; on
-// 2026-12-28: a right-to-left paragraph scrolls horizontally from its right
-// edge, and where directions meet, the cursor's side of its position; there, a
-// press drags text only from a place drawn as selected; and the bidi control
-// characters are shown as small signs.
+// 2026-12-28 and 2026-12-29: a right-to-left paragraph scrolls horizontally from
+// its right edge, and where directions meet, the cursor's side of its position;
+// there, a press drags text only from a place drawn as selected; the bidi control
+// characters are shown as small signs; and rows have room for Arabic letters
+// (Fl_Text_Display_arabic.cxx).
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -101,7 +102,7 @@ static int countlines( const char *string );
 static const char *bidi_control(const char *s, const char *end, int *len);
 static void bidi_draw_sign(const char *s, int n, int x, int baseline);
 static double bidi_named_width(const char *s, int n);
-static void bidi_draw_named(const char *s, int n, int x, int y);
+static void bidi_draw_named(const char *s, int n, int x, int baseline, bool onBaseline);
 static double bidi_wrap_width(const char *s, int n);
 
 /* The variables below are used in a timer event to allow smooth
@@ -179,6 +180,10 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
   mColumnScale = 0;
   mCursor_color = FL_FOREGROUND_COLOR;
   mParagraphRTL = 0;            // FerrisPad fork
+  mArabic = NULL;               // FerrisPad fork
+  mRoomAbove = mRoomBelow = mKeepRow = 0; // FerrisPad fork
+  mKeptY = mWantedY = -1;       // FerrisPad fork
+  mSameRows = NULL;             // FerrisPad fork
   mCursorAfter = 0;             // FerrisPad fork
 
   mHScrollBar = new Fl_Scrollbar(0,0,1,1);
@@ -240,6 +245,8 @@ Fl_Text_Display::Fl_Text_Display(int X, int Y, int W, int H, const char* l)
 */
 
 Fl_Text_Display::~Fl_Text_Display() {
+  same_rows_as(NULL); // FerrisPad fork
+  arabic_clear(); // FerrisPad fork
   if (scroll_direction) {
     Fl::remove_timeout(scroll_timer_cb, this);
     scroll_direction = 0;
@@ -399,6 +406,8 @@ void Fl_Text_Display::buffer( Fl_Text_Buffer *buf ) {
    of the display and remove our callback from it */
   if ( buf == mBuffer) return;
   if ( mBuffer != 0 ) {
+    arabic_clear(); // FerrisPad fork: nothing of the old buffer stays,
+    mKeepRow = -1;  // so there is nothing to count down
     // we must provide a copy of the buffer that we are deleting!
     char *deletedText = mBuffer->text();
     buffer_modified_cb( 0, 0, mBuffer->length(), 0, deletedText, this );
@@ -416,8 +425,10 @@ void Fl_Text_Display::buffer( Fl_Text_Buffer *buf ) {
     mBuffer->add_predelete_callback( buffer_predelete_cb, this );
 
     /* Update the display */
+    mKeepRow = 0; // FerrisPad fork
     buffer_modified_cb( 0, buf->length(), 0, 0, 0, this );
   }
+  mKeepRow = 0; // FerrisPad fork: no edit
 
   /* Resize the widget to update the screen... */
   display_needs_recalc(); // resize(x(), y(), w(), h());
@@ -556,10 +567,12 @@ void Fl_Text_Display::recalc_display() {
   text_area.w = W - LEFT_MARGIN - RIGHT_MARGIN - mLineNumWidth;
   text_area.h = H - TOP_MARGIN - BOTTOM_MARGIN;
 
+  int cursorRow = arabic_cursor_row(), rowHeight = mMaxsize; // FerrisPad fork
   // Find the new maximum font height for this text display
   int i;
   for (i = 0, mMaxsize = fl_height(textfont(), textsize()); i < mNStyles; i++)
     mMaxsize = max(mMaxsize, fl_height(mStyleTable[i].font, mStyleTable[i].size));
+  arabic_rows(); // FerrisPad fork: adds to mMaxsize
 
   // try without scrollbars first
   mVScrollBar->clear_visible();
@@ -728,6 +741,7 @@ void Fl_Text_Display::recalc_display() {
   // user request to change viewport
   if (mTopLineNumHint != mTopLineNum || mHorizOffsetHint != mHorizOffset)
     scroll_(mTopLineNumHint, mHorizOffsetHint);
+  arabic_keep_row(cursorRow, rowHeight); // FerrisPad fork
 
   // everything will fit in the viewport
   if ((mNBufferLines+1 < mNVisibleLines) || (mBuffer == NULL) || (mBuffer->length() == 0)) {
@@ -753,6 +767,8 @@ void Fl_Text_Display::recalc_display() {
   mTopLineNumHint = mTopLineNum;
   mHorizOffsetHint = mHorizOffset;
   display_insert_position_hint = 0;
+  if (cursorRow >= 0 && rowHeight != mMaxsize && mSameRows) // FerrisPad fork: both show the same lines
+    mSameRows->scroll(mTopLineNum, mSameRows->mHorizOffsetHint);
 
   if (mContinuousWrap ||
       hscrollbarvisible != mHScrollBar->visible() ||
@@ -1815,6 +1831,7 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
     textD->mCursorPreferredXPos = NO_PREFERRED_X; // FerrisPad fork
     textD->mCursorAfter = 0; // FerrisPad fork
   }
+  textD->arabic_modified(pos, nInserted, nDeleted, deletedText); // FerrisPad fork
 
   /* Count the number of lines inserted and deleted, and in the case
    of continuous wrap mode, how much has changed */
@@ -2516,7 +2533,7 @@ void Fl_Text_Display::draw_string(int style,
   if (!(style & BG_ONLY_MASK)) {
     fl_color( foreground );
     fl_font( font, fsize );
-    int baseline = Y + mMaxsize - fl_descent();
+    int baseline = Y + mMaxsize - mRoomBelow - fl_descent(); // FerrisPad fork: mRoomBelow
     // Make sure antialiased ÄÖÜ do not leak on line above:
     // on X11+Xft the antialiased part of characters such as ÄÖÜ leak on the bottom pixel of the line above
     static int can_leak = Fl::screen_driver()->text_display_can_leak();
@@ -2530,8 +2547,8 @@ void Fl_Text_Display::draw_string(int style,
       bidi_draw_sign( string, nChars, X, baseline );
     }
     else if (style & NAMED_MASK)
-      bidi_draw_named( string, nChars, X, baseline );
-    else if (style & ON_BASELINE_MASK) // FerrisPad fork
+      bidi_draw_named( string, nChars, X, baseline, arabic_letters() != 0 );
+    else if ((style & ON_BASELINE_MASK) || arabic_letters())
       fl_graphics_driver->draw_on_baseline( string, nChars, X, baseline );
     else
       fl_draw( string, nChars, X, baseline);
@@ -3325,9 +3342,9 @@ void Fl_Text_Display::draw_line_numbers(bool /*clearAll*/) {
         snprintf(lineNumString, sizeof(lineNumString),
                  linenumber_format(), line);
         int xx = x() + xoff + 3,
-            yy = Y,
+            yy = Y + mRoomAbove, // FerrisPad fork: next to the text, not in the room
             ww = mLineNumWidth - (3*2),
-            hh = lineHeight;
+            hh = lineHeight - mRoomAbove - mRoomBelow;
         fl_draw(lineNumString, xx, yy, ww, hh, linenumber_align(), 0, 0);
         //DEBUG fl_rect(xx, yy, ww, hh);
         line++;
@@ -4615,3 +4632,6 @@ double Fl_Text_Display::col_to_x(double col) const
 
 // FerrisPad fork: the layout of lines with right-to-left text
 #include "Fl_Text_Display_bidi.cxx"
+
+// FerrisPad fork: rows with room for Arabic letters
+#include "Fl_Text_Display_arabic.cxx"
