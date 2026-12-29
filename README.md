@@ -143,9 +143,13 @@ it works:
   letter nothing changes, and Windows and macOS never look for one.
   `same_rows_as()` gives two displays side by side the same rows.
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
+- After an undo or a redo, the next change of a `Fl_Text_Buffer` begins an undo
+  action of its own, and so always clears the redo list. In FLTK it can join the
+  action before, and the list stays: redo then applies an action made for another
+  text, and damages the text.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 17 files, +2662 / −103 lines (licence notices included):
+The patch touches 17 files, +2678 / −109 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
@@ -160,7 +164,7 @@ The patch touches 17 files, +2662 / −103 lines (licence notices included):
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +21 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +20 |
 | `fltk-sys/src/text.rs` | +19 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +13 / −16 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +29 / −22 |
 | `fltk-sys/build/source.rs` | +13 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |

@@ -15,7 +15,9 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
-// a change of the tab distance is not an edit.
+// a change of the tab distance is not an edit; after an undo or a redo, the
+// next change of the text begins an undo action of its own, and so always clears
+// the redo list.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -98,7 +100,8 @@ public:
     undoat(0),
     undocut(0),
     undoinsert(0),
-    undoyankcut(0)
+    undoyankcut(0),
+    closed(false)
   { }
   ~Fl_Text_Undo_Action() {
     if (undobuffer)
@@ -111,6 +114,7 @@ public:
   int undocut;             // number of characters deleted there
   int undoinsert;          // number of characters inserted
   int undoyankcut;         // length of valid contents of buffer, even if undocut=0
+  bool closed;             // FerrisPad fork: the next change does not join this action
 
   /*
    Resize the undo buffer to match at least the requested size.
@@ -139,6 +143,10 @@ public:
  in mUndo, or generate a new undo event if cursor positions are not consecutive.
  The previously current undo event will then be pushed to the undo list and
  the redo event list is purged.
+
+ FerrisPad fork: undo() and redo() close the event that is current after them.
+ The next change then never joins it, so it always purges the redo list, whose
+ events fit only the text as it is now.
 
  If the user calls undo(), the current undo event in mUndo will be run,
  generating a matching redo event in mUndo. The redo event is then pushed into
@@ -633,6 +641,7 @@ int Fl_Text_Buffer::undo(int *cursorPos) {
       // pop the undo action before that and make it the current undo action
       mUndo = mUndoList->pop();
       if (!mUndo) mUndo = new Fl_Text_Undo_Action();
+      mUndo->closed = true; // FerrisPad fork
     }
   }
 
@@ -658,9 +667,9 @@ int Fl_Text_Buffer::redo(int *cursorPos) {
     return 0;
 
   // running the redo action will also generate a new undo action
-  // Note: there is a slight chance that the current undo action and the
-  //       generated action merge into one.
+  // FerrisPad fork: the two never merge, the current undo action is closed
   int ret = apply_undo(redo_action, cursorPos);
+  mUndo->closed = true;
 
   delete redo_action;
   return ret;
@@ -1418,11 +1427,12 @@ int Fl_Text_Buffer::insert_(int pos, const char *text, int insertedLength)
   update_selections(pos, 0, insertedLength);
 
   if (mCanUndo) {
-    if (mUndo->undoat == pos && mUndo->undoinsert) {
+    bool joins = mUndo->undoat == pos && !mUndo->closed; // FerrisPad fork
+    if (joins && mUndo->undoinsert) {
       // continue inserting text at the given cursor position
       mUndo->undoinsert += insertedLength;
     } else {
-      int yankcut = (mUndo->undoat == pos) ? mUndo->undocut : 0;
+      int yankcut = joins ? mUndo->undocut : 0;
       if (!yankcut) {
         // insert text at a new position, so generate a new undo action
         mRedoList->clear();
@@ -1451,7 +1461,7 @@ void Fl_Text_Buffer::remove_(int start, int end)
 {
   if (start >= end) return;
   if (mCanUndo) {
-    if (mUndo->undoat == end && mUndo->undocut) {
+    if (mUndo->undoat == end && mUndo->undocut && !mUndo->closed) { // FerrisPad fork
       // continue to remove text at the same cursor position
       mUndo->undobuffersize(mUndo->undocut + end - start + 1);
       memmove(mUndo->undobuffer + end - start, mUndo->undobuffer, mUndo->undocut);
