@@ -17,7 +17,7 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
 // a change of the tab distance is not an edit; after an undo or a redo, the
 // next change of the text begins an undo action of its own, and so always clears
-// the redo list.
+// the redo list; close_undo_action().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -681,6 +681,11 @@ int Fl_Text_Buffer::redo(int *cursorPos) {
  */
 bool Fl_Text_Buffer::can_redo() const {
   return (mCanUndo && mRedoList->size());
+}
+
+// FerrisPad fork
+void Fl_Text_Buffer::close_undo_action() {
+  if (mUndo) mUndo->closed = true;
 }
 
 /*

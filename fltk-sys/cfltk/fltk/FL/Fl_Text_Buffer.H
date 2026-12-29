@@ -15,6 +15,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
+// close_undo_action().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /* \file
  Fl_Text_Buffer, Fl_Text_Selection widget . */
@@ -346,6 +353,12 @@ public:
    \see canUndo()
    */
   bool can_redo() const;
+
+  /**
+   FerrisPad fork: the next change begins an undo action of its own, also where
+   it would join the current one.
+   */
+  void close_undo_action();
 
   /**
    Enable or disable undo actions for this text buffer.

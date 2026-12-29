@@ -355,6 +355,10 @@ extern "C" {
 extern "C" {
     pub fn Fl_Text_Buffer_can_redo(self_: *const Fl_Text_Buffer) -> ::core::ffi::c_int;
 }
+// See Fl_Text_Buffer::close_undo_action() (FerrisPad fork).
+unsafe extern "C" {
+    pub fn Fl_Text_Buffer_close_undo_action(self_: *mut Fl_Text_Buffer);
+}
 extern "C" {
     pub fn Fl_Text_Buffer_insertfile(
         self_: *mut Fl_Text_Buffer,

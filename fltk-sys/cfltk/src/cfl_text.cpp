@@ -659,6 +659,11 @@ int Fl_Text_Buffer_can_redo(const Fl_Text_Buffer *self) {
     return ret;
 }
 
+// See Fl_Text_Buffer::close_undo_action() (FerrisPad fork).
+void Fl_Text_Buffer_close_undo_action(Fl_Text_Buffer *self) {
+    LOCK(self->close_undo_action());
+}
+
 int Fl_Text_Buffer_insertfile(
     Fl_Text_Buffer *self, const char *file, int pos, int buflen
 ) {
