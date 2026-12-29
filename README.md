@@ -96,7 +96,8 @@ it works:
   freeze the window. FLTK looks for the character under the pointer by measuring
   the text again from its start for each character it passes. `find_x()` now
   starts a few characters before the right one, which `bidi_find_near()` finds in
-  a few measurements, and goes on as before, so it finds the same character.
+  a few measurements, and goes on as before. It finds the same character, but
+  for a few rare lines (see the comment there).
 - A line end, a space or a tab is never part of a composed character
   (`fl_utf8_next_composed_char()`, `fl_utf8_previous_composed_char()`). In
   FLTK a zero-width joiner next to a newline ties the two together, and the
@@ -109,11 +110,11 @@ it works:
   own version.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 14 files, +1826 / −67 lines (licence notices included):
+The patch touches 14 files, +1835 / −67 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1413, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1422, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +99 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +120 / −29 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |

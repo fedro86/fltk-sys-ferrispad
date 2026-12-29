@@ -856,10 +856,19 @@ int Fl_Text_Display::fltk_line_zero(int lineStartPos, int lineLen) const {
  first letter can all get narrower with that letter, whose font they take (see
  bidi_advance()), so the place is looked for on one side of it only.
 
- In even text the second guess is the right one. Each fourth step, and
- one that would go past the end, halves what is left, for other text. A width over 2 million pixels overflows in Pango, and
- shows as a much smaller one. So where a step could go past that, it no more
- than doubles the text (no byte is wider than a row is high, or nearly). */
+ In a few rare lines the character is another one than from the first byte: a
+ long run of spaces or signs further on can do the same, after a carriage
+ return or U+2029 inside the line or between letters of different scripts, and
+ so can bytes that are not UTF-8. It is still one whose edge was at x with the
+ text measured up to there.
+
+ In even text the second guess is the right one. For other text each fourth
+ step halves what is left, and so does one whose guess is not inside it: past
+ its end, or before its start, when the text up to there is narrower than the
+ text after it. So the steps are few in any text. A width over 2 million
+ pixels overflows in Pango, and shows as 0 or as a much smaller one. So where a
+ step could go past that, it no more than doubles the text (no byte is wider
+ than a row is high, or nearly). */
 int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, int *width) const {
   const int margin = mMaxsize;
   int from = 0, to = len;
@@ -881,7 +890,7 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
   }
   double at = from + 64;
   for (int step = 1; to - from > 8 && x - *width > 2 * margin; step++) {
-    if (step % 4 == 0 || at >= to) at = from + (to - from) / 2;
+    if (step % 4 == 0 || at <= from || at >= to) at = from + (to - from) / 2;
     double most = 2.0 * from > 2e6 / margin ? 2.0 * from : 2e6 / margin;
     int mid = bidi_cut(s, from, int(at < most ? at : most), to, len);
     if (mid <= from || mid >= to) break;
