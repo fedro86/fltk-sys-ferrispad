@@ -143,28 +143,38 @@ it works:
   letter nothing changes, and Windows and macOS never look for one.
   `same_rows_as()` gives two displays side by side the same rows.
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
+- `Fl_Graphics_Driver::place_in_text()` tells where a character stands in a
+  text as the whole text is drawn, also inside a ligature. Only the GDI driver
+  (Windows) can. The text display uses it for the cursor, clicks and the
+  selection inside right-to-left text; elsewhere it measures parts of the text.
+- On Windows the width of a text of more than about 65,000 Arabic letters is
+  measured in parts: Windows does not measure it whole, and FLTK did not notice.
+  And in the lines that FLTK's own code draws, no isolate is in the text for
+  Windows, which draws one as a dashed box: an embedding takes its place.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 17 files, +2662 / −103 lines (licence notices included):
+The patch touches 19 files, +2758 / −104 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1642, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1678, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +325, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +252 / −49 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +133 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +45 |
+| `fltk-sys/cfltk/fltk/src/drivers/GDI/Fl_GDI_Graphics_Driver_font.cxx` | +42 / −1 |
+| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +27 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +21 |
-| `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +20 |
 | `fltk-sys/src/text.rs` | +19 |
+| `fltk-sys/build/source.rs` | +15 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +13 / −16 |
-| `fltk-sys/build/source.rs` | +13 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +9 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +10 |
 | `fltk-sys/cfltk/fltk/src/Fl_win32.cxx` | +9, the notice only |
+| `fltk-sys/cfltk/fltk/src/drivers/GDI/Fl_GDI_Graphics_Driver.H` | +8 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +8 |
 
 ## Licenses
@@ -177,7 +187,7 @@ The upstream licenses apply unchanged, to the code and to the patch:
   linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
   changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
   section 2(b) that the changed files "carry prominent notices stating
-  that you changed the files and the date of any change". The ten FLTK
+  that you changed the files and the date of any change". The twelve FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
   for fltk-sys's own patch, see *Where it starts from*), and the new files,
   `src/Fl_Text_Display_bidi.cxx`, `src/Fl_Text_Display_arabic.cxx` and

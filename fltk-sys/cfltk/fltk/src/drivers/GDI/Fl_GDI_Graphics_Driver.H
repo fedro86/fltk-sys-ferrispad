@@ -14,6 +14,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
+// place_in_text().
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 /**
  \file Fl_GDI_Graphics_Driver.H
@@ -94,6 +101,7 @@ public:
   void uncache(Fl_RGB_Image *img, fl_uintptr_t &id_, fl_uintptr_t &mask_) FL_OVERRIDE;
   double width_unscaled(const char *str, int n) FL_OVERRIDE;
   double width_unscaled(unsigned int c) FL_OVERRIDE;
+  double place_in_text(const char *str, int n, int upTo) FL_OVERRIDE; // FerrisPad fork
   void text_extents_unscaled(const char*, int n, int& dx, int& dy, int& w, int& h) FL_OVERRIDE;
   int height_unscaled() FL_OVERRIDE;
   int descent_unscaled() FL_OVERRIDE;

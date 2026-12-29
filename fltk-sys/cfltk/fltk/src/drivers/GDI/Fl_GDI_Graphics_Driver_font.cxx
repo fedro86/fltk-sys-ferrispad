@@ -13,6 +13,13 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
+// place_in_text(); and the width of a very long text.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 #include <config.h>
 
@@ -383,7 +390,17 @@ double Fl_GDI_Graphics_Driver::width_unscaled(const char* c, int n) {
     }
     SelectObject(gc2, ((Fl_GDI_Font_Descriptor*)font_descriptor())->fid);
     SIZE s;
-    GetTextExtentPoint32W(gc2, (WCHAR*)wstr, wn, &s);
+    if (!GetTextExtentPoint32W(gc2, (WCHAR*)wstr, wn, &s)) {
+      // FerrisPad fork: it fails for over 65535 Arabic letters or so, and leaves s
+      // as it was. In parts, which cut no surrogate pair:
+      s.cx = 0;
+      for (int i = 0, part; i < wn; i += part) {
+        SIZE one;
+        part = wn - i < 16384 ? wn - i : 16384;
+        if (i + part < wn && IS_HIGH_SURROGATE(wstr[i + part - 1])) part--;
+        if (GetTextExtentPoint32W(gc2, (WCHAR*)wstr + i, part, &one)) s.cx += one.cx;
+      }
+    }
     if (gc2 && gc2 != gc_) ReleaseDC(hWnd, gc2);
     return (double)s.cx;
   }
@@ -402,6 +419,30 @@ double Fl_GDI_Graphics_Driver::width_unscaled(const char* c, int n) {
     }
   }
   return w;
+}
+
+/* FerrisPad fork. Windows gives each character its part of the text's width, in
+ the order of the text; the characters of a ligature share the ligature's. */
+double Fl_GDI_Graphics_Driver::place_in_text(const char *str, int n, int upTo) {
+  if (upTo <= 0 || upTo > n || !font_descriptor()) return -1;
+  int wn = fl_utf8toUtf16(str, n, wstr, wstr_len);
+  if (wn >= wstr_len) {
+    wstr = (unsigned short*) realloc(wstr, sizeof(unsigned short) * (wn + 1));
+    wstr_len = wn + 1;
+    wn = fl_utf8toUtf16(str, n, wstr, wstr_len);
+  }
+  int before = fl_utf8toUtf16(str, upTo, NULL, 0);
+  if (before <= 0 || before > wn) return -1;
+  int *places = (int*) malloc(sizeof(int) * wn);
+  if (!places) return -1;
+  HDC gc2 = gc_ ? gc_ : GetDC(NULL);
+  SelectObject(gc2, ((Fl_GDI_Font_Descriptor*)font_descriptor())->fid);
+  SIZE s;
+  BOOL ok = GetTextExtentExPointW(gc2, (WCHAR*)wstr, wn, 0, NULL, places, &s);
+  if (gc2 != gc_) ReleaseDC(NULL, gc2);
+  double place = ok ? places[before - 1] / (double)scale() : -1;
+  free(places);
+  return place;
 }
 
 double Fl_GDI_Graphics_Driver::width_unscaled(unsigned int c) {
