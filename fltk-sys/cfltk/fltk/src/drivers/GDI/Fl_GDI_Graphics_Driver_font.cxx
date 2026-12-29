@@ -391,8 +391,9 @@ double Fl_GDI_Graphics_Driver::width_unscaled(const char* c, int n) {
     SelectObject(gc2, ((Fl_GDI_Font_Descriptor*)font_descriptor())->fid);
     SIZE s;
     if (!GetTextExtentPoint32W(gc2, (WCHAR*)wstr, wn, &s)) {
-      // FerrisPad fork: it fails for over 65535 Arabic letters or so, and leaves s
-      // as it was. In parts, which cut no surrogate pair:
+      // FerrisPad fork: it fails from 43680 Arabic letters on, and leaves s as it
+      // was. In parts, which cut no surrogate pair. (Drawing such a text fails
+      // too: nothing of it shows.)
       s.cx = 0;
       for (int i = 0, part; i < wn; i += part) {
         SIZE one;
