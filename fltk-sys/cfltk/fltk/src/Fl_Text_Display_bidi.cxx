@@ -114,14 +114,15 @@
 /* The highest bidi level there is (UAX #9, BD2: max_depth + 1). */
 #define BIDI_MAX_LEVEL 126
 
-enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB };
+/* A piece's kind. (Windows' winspool.h has a BIDI_TEXT of its own.) */
+enum { BIDI_TEXT_PIECE, BIDI_SPACES, BIDI_TAB };
 
 /* Small, because a long line has thousands: 32 bytes. */
 struct Fl_Text_Display::Bidi_Piece {
   double x, w;                 // from zero
   int font, size;              // what its style meant when it was measured
   unsigned short start, end;   // bytes of the visual line, in logical order
-  unsigned char kind;          // BIDI_TEXT, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
+  unsigned char kind;          // BIDI_TEXT_PIECE, BIDI_SPACES (U+0020 only) or BIDI_TAB (one)
   unsigned char level;         // bidi level; odd: right to left
   unsigned char style;         // the STYLE_LOOKUP_MASK part of its style
   int rtl() const { return level & 1; }
@@ -515,7 +516,7 @@ bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, i
       while (a < e && s[a] == ' ') a++;
       while (b > a && s[b-1] == ' ') b--;
       if (!line.add(i, a, BIDI_SPACES, style, level) ||
-          !line.add(a, b, BIDI_TEXT, style, level) ||
+          !line.add(a, b, BIDI_TEXT_PIECE, style, level) ||
           !line.add(b, e, BIDI_SPACES, style, level))
         return false;
       i = e;
@@ -549,7 +550,7 @@ void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
         to = q.end;
       }
     }
-    if (p.kind == BIDI_TEXT) {
+    if (p.kind == BIDI_TEXT_PIECE) {
       p.w = bidi_text_width(line, p, p.start, p.end, 0, 0);
       continue;
     }
@@ -694,18 +695,19 @@ static const char *bidi_skip_letter(const char *s, const char *end) {
 double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
   if (upTo <= p.start) return 0;
   if (upTo >= p.end) return p.w;
-  if (p.kind != BIDI_TEXT) return p.w * (upTo - p.start) / (p.end - p.start);
+  if (p.kind != BIDI_TEXT_PIECE) return p.w * (upTo - p.start) / (p.end - p.start);
   const char *s = line.str, *start = s + p.start, *end = s + p.end;
   const char *letter = bidi_skip_signs(start, end);
   const char *to = bidi_skip_marks(s + upTo, end);
   if (to >= end) return p.w;
 
-  // Windows tells the place in the whole piece, also inside a ligature.
-  int tail = bidi_override(line, p, (int)(to - s), p.end, 0, 0); // 3 bytes at each end
+  // Windows tells the place in the whole piece, also inside a ligature. The
+  // text from upTo on is as many bytes there as here, after its own override.
+  int rest = bidi_override(line, p, (int)(to - s), p.end, 0, 0) - 3;
   int drawn = bidi_override(line, p, p.start, p.end, 0, 0);
   string_width("", 0, p.style); // sets the style's font
-  double place = fl_graphics_driver->place_in_text(bidi_buf, drawn, drawn - (tail ? tail - 3 : 3));
-  if (place >= 0) return place < p.w ? place : p.w;
+  double place = fl_graphics_driver->place_in_text(bidi_buf, drawn, drawn - rest);
+  if (place >= 0) return place;
 
   bool signsOnly = to <= letter;
 
@@ -767,7 +769,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   // Halve the piece down to a few characters, then go through them. Each step
   // measures the text from the piece's start, so there must not be many.
   int from = p.start;
-  if (p.kind == BIDI_TEXT) {
+  if (p.kind == BIDI_TEXT_PIECE) {
     for (int to = p.end; to - from > 32; ) {
       int mid = bidi_halfway(line.str, from, to, p.end);
       if (mid == from) break;
@@ -780,7 +782,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   double before = bidi_advance(line, p, from);
   for (int i = from; i < p.end; ) {
     int next = i + 1;
-    if (p.kind == BIDI_TEXT)
+    if (p.kind == BIDI_TEXT_PIECE)
       next = (int)(fl_utf8_next_composed_char(line.str + i, line.str + p.end) - line.str);
     if (next <= i || next > p.end) next = p.end;
     double after = bidi_advance(line, p, next);
@@ -823,7 +825,7 @@ void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
         }
         const char *s = line.str + p.start;
         int n = p.end - p.start;
-        if (p.kind == BIDI_TEXT) {
+        if (p.kind == BIDI_TEXT_PIECE) {
           n = bidi_override(line, p, p.start, p.end, 0, 0);
           s = bidi_buf;
         }

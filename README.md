@@ -108,11 +108,11 @@ it works:
   selection inside right-to-left text; elsewhere it measures parts of the text.
 - cfltk and `fltk-sys/src/text.rs` expose the three functions to Rust.
 
-The patch touches 16 files, +1850 / −67 lines (licence notices included):
+The patch touches 16 files, +1852 / −67 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1389, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1391, new |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +99 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +119 / −29 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
