@@ -4,8 +4,9 @@
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
 // from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
-// 2026-12-28. It is under the same license as FLTK, see the file "COPYING".
-// Source of the changed library: https://github.com/fedro86/fltk-sys-ferrispad
+// 2026-12-28 and 2026-12-29. It is under the same license as FLTK, see the
+// file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
 //
 // Fl_Text_Display.cxx includes this file at its end (it uses that file's
 // masks), so no build file lists it.
@@ -258,14 +259,14 @@ void Fl_Text_Display::paragraph_rtl(int rtl) {
 
 static bool bidi_is_continuation(char c) { return (c & 0xC0) == 0x80; }
 
-/* Where to halve the text from..to of s (up to end) when looking for a
- character in it: the last one that begins in its first half, or else the first
+/* Where to cut the text from..to of s (up to end) near at when looking for a
+ character in it: the last one that begins at or before at, or else the first
  one after from, or from when there is no other. It goes through the characters
  as fl_utf8_next_composed_char() does, from one that begins at from, so it never
  cuts an emoji sequence. It measures nothing. */
-static int bidi_halfway(const char *s, int from, int to, int end) {
+static int bidi_cut(const char *s, int from, int at, int to, int end) {
   int mid = from, next = from;
-  while (next <= (from + to) / 2) {
+  while (next <= at) {
     mid = next;
     next = max(mid + 1, (int)(fl_utf8_next_composed_char(s + mid, s + end) - s));
   }
@@ -760,7 +761,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   int from = p.start;
   if (p.kind == BIDI_TEXT) {
     for (int to = p.end; to - from > 32; ) {
-      int mid = bidi_halfway(line.str, from, to, p.end);
+      int mid = bidi_cut(line.str, from, (from + to) / 2, to, p.end);
       if (mid == from) break;
       double w = bidi_advance(line, p, mid);
       // At the very edge as below, or the answer depends on where it halves.
@@ -845,22 +846,54 @@ int Fl_Text_Display::fltk_line_zero(int lineStartPos, int lineLen) const {
 
 /* Where find_x() starts to look for x in text on FLTK's own path: a byte
  shortly before it, and the width of the text up to there. find_x() measures
- all the text before each character it passes. In a right-to-left paragraph the
- view begins at the far end of such a line, so from its first byte a click in
- 32 KB took a minute. In a left-to-right paragraph FLTK's own way stays. */
+ all the text before each character it passes, so from the first byte a click
+ far along a line of 20 KB took half a minute.
+
+ find_x() takes the first character that ends past x, and has to find the same
+ one from here. The text before a character is not always narrower than the
+ text with it: a letter can get narrower when the next one joins it. So this
+ stays a row's height before x, which is more than that. The signs before the
+ first letter can all get narrower with that letter, whose font they take (see
+ bidi_advance()), so the place is looked for on one side of it only.
+
+ In even text the second guess is the right one. Each fourth step, and
+ one that would go past the end, halves what is left, for other text. A width over 2 million pixels overflows in Pango, and
+ shows as a much smaller one. So where a step could go past that, it no more
+ than doubles the text (no byte is wider than a row is high, or nearly). */
 int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, int *width) const {
-  int from = 0;
-  if (!mParagraphRTL) return from;
-  for (int to = len; to - from > 8; ) {
-    int mid = bidi_halfway(s, from, to, len);
-    if (mid == from) break;
+  const int margin = mMaxsize;
+  int from = 0, to = len;
+  int letter = (int)(bidi_skip_signs(s, s + len) - s);
+  if (letter > 0 && letter < len) {
+    letter = bidi_cut(s, 0, letter, len, len);
+    int next = bidi_cut(s, letter, letter, len, len);
+    if (int(string_width(s, letter, style)) > x - margin) {
+      to = letter;
+    } else {
+      int w = int(string_width(s, next, style));
+      if (w <= x - margin) {
+        from = next;
+        *width = w;
+      } else {
+        to = next;
+      }
+    }
+  }
+  double at = from + 64;
+  for (int step = 1; to - from > 8 && x - *width > 2 * margin; step++) {
+    if (step % 4 == 0 || at >= to) at = from + (to - from) / 2;
+    double most = 2.0 * from > 2e6 / margin ? 2.0 * from : 2e6 / margin;
+    int mid = bidi_cut(s, from, int(at < most ? at : most), to, len);
+    if (mid <= from || mid >= to) break;
     int w = int(string_width(s, mid, style));
-    if (w <= x) {
+    if (w <= x - margin && w >= *width - margin) {
       from = mid;
       *width = w;
     } else {
       to = mid;
     }
+    // The next guess: a little before x, if all the text is like the text up to mid.
+    at = w > 0 ? mid + double(x - margin - w) * mid / w : 0;
   }
   return from;
 }
