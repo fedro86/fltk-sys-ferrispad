@@ -20,8 +20,9 @@
 // 2026-12-28 and 2026-12-29: a right-to-left paragraph scrolls horizontally from
 // its right edge, and where directions meet, the cursor's side of its position;
 // there, a press drags text only from a place drawn as selected; the bidi control
-// characters are shown as small signs; and rows have room for Arabic letters
-// (Fl_Text_Display_arabic.cxx).
+// characters are shown as small signs; rows have room for Arabic letters
+// (Fl_Text_Display_arabic.cxx); and find_x() starts near the character it looks
+// for.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -2353,7 +2354,7 @@ int Fl_Text_Display::find_x(const char *s, int len, int style, int x) const {
 
   // TODO: use binary search which may be quicker.
   int last_w = 0;       // STR #2788
-  int i = bidi_find_near(s, len, style, x, &last_w); // FerrisPad fork: 0 in a left-to-right paragraph
+  int i = bidi_find_near(s, len, style, x, &last_w); // FerrisPad fork: not from 0
   while (i<len) {
     const char *next = fl_utf8_next_composed_char(s + i, s + len);
     int cl = next - (s+i);
