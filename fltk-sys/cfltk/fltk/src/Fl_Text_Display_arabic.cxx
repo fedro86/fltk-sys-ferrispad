@@ -25,6 +25,10 @@
 // word and by its marks. An edit changes the counts of the word it is in, so it
 // never looks through the buffer.
 //
+// Each letter is also measured as it was when it was typed: without the next
+// letter, and with its first marks only. So going on with a word never makes the
+// rows lower, and a file has the same rows however it was written.
+//
 // When the rows change by an edit, the cursor's row stays where it is on screen,
 // as near as whole rows allow.
 //
@@ -49,8 +53,8 @@ struct Fl_Text_Display::Arabic {
  more is not measured. */
 static const int ARABIC_MAX_LETTERS = 4096;
 
-static bool arabic_is(unsigned c) {
-  return (c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F) || (c >= 0x0870 && c <= 0x08FF) ||
+static bool arabic_is(unsigned c) { // not U+061C, an invisible control
+  return (c >= 0x0600 && c <= 0x06FF && c != 0x061C) || (c >= 0x0750 && c <= 0x077F) || (c >= 0x0870 && c <= 0x08FF) ||
          (c >= 0xFB50 && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC);
 }
 
@@ -166,14 +170,19 @@ public:
   void end() { next(0); }
 };
 
-/* A letter as text. A joiner next to it gives it its form. */
+/* A letter as text: with none of its marks, the first one and so on, each time
+ without the next letter and, if it joins one, with it. A joiner next to a letter
+ gives it its form. */
 static const char *arabic_text(Arabic_Letter letter, char *text) {
   char *t = text;
-  if (letter >> 16 & 1) t += fl_utf8encode(0x200D, t);
-  t += fl_utf8encode((unsigned)(letter & 0xFFFF), t);
-  for (Arabic_Letter marks = letter >> 18; marks; marks >>= 12)
-    t += fl_utf8encode((unsigned)(marks & 0xFFF), t);
-  if (letter >> 17 & 1) t += fl_utf8encode(0x200D, t);
+  for (int marks = 0; marks == 0 || (marks <= 3 && letter >> (6 + 12 * marks)); marks++)
+    for (int next = 0; next <= (int)(letter >> 17 & 1); next++) {
+      if (t > text) *t++ = ' ';
+      if (letter >> 16 & 1) t += fl_utf8encode(0x200D, t);
+      t += fl_utf8encode((unsigned)(letter & 0xFFFF), t);
+      for (int m = 0; m < marks; m++) t += fl_utf8encode((unsigned)(letter >> (18 + 12 * m) & 0xFFF), t);
+      if (next) t += fl_utf8encode(0x200D, t);
+    }
   *t = 0;
   return text;
 }
@@ -204,10 +213,12 @@ void Fl_Text_Display::arabic_modified(int pos, int nInserted, int nDeleted, cons
 #if USE_PANGO
   if ((!nInserted && !nDeleted) || mKeepRow < 0) return;
   mKeepRow = 1;
-  // the word around the edit: a letter's form depends on the ones next to it
+  // the word around the edit: a letter's form depends on the ones next to it.
+  // Not by prev_char(), which steps over all that a joiner holds together.
   int start = pos, end = pos + nInserted;
-  while (start > 0 && arabic_is(mBuffer->char_at(mBuffer->prev_char(start)))) start = mBuffer->prev_char(start);
-  while (end < mBuffer->length() && arabic_is(mBuffer->char_at(end))) end = mBuffer->next_char(end);
+  while (start > 0 && arabic_is(mBuffer->char_at(mBuffer->utf8_align(start - 1))))
+    start = mBuffer->utf8_align(start - 1);
+  while (end < mBuffer->length() && arabic_is(mBuffer->char_at(end))) end += fl_utf8len1(mBuffer->byte_at(end));
   bool had = mArabic != NULL;
   if (!had) mArabic = new Arabic;
   Arabic_Counter now(mArabic->counts, mArabic->letters, 1), before(mArabic->counts, mArabic->letters, -1);
@@ -259,7 +270,7 @@ void Fl_Text_Display::arabic_rows() {
       const Fl_Small_Map &counts = displays[d]->mArabic->counts;
       for (int l = 0; l < counts.size(); l++) {
         if (!counts.entry(l).value) continue;
-        char text[32];
+        char text[128];
         int a, b;
         fl_graphics_driver->text_ink(arabic_text(counts.entry(l).key, text), a, b);
         above = max(above, a);
@@ -294,7 +305,6 @@ void Fl_Text_Display::arabic_keep_row(int row, int rowHeight) {
   int newRow = (mWantedY + mMaxsize / 2) / mMaxsize;
   scroll_(mTopLineNum + row - newRow, mHorizOffset);
   mKeptY = position_to_line(mCursorPos, &newRow) ? newRow * mMaxsize : -1;
-  if (mSameRows) mSameRows->scroll(mTopLineNum, mSameRows->mHorizOffsetHint);
 }
 
 void Fl_Text_Display::same_rows_as(Fl_Text_Display *other) {

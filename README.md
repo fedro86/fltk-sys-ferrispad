@@ -108,7 +108,8 @@ it works:
   own version.
 - On Linux, a text display whose buffer holds an Arabic letter has rows as high
   as its letters need, each one measured with its own vowel marks
-  (`src/Fl_Text_Display_arabic.cxx`, whose head says how). The display counts
+  (`src/Fl_Text_Display_arabic.cxx`, whose head says how), and as it had when
+  it was typed, so that going on with a word never lowers them. The display counts
   the letters edit by edit, in an `Fl_Small_Map`. Its line numbers stay next to
   the text, and all its text is on one baseline. When an edit changes the rows,
   the cursor's row stays where it is on screen, to half a row. Without an Arabic
@@ -117,13 +118,13 @@ it works:
   `Fl_Graphics_Driver::text_ink()` measures a text, once per font.
 - cfltk and `fltk-sys/src/text.rs` expose the four functions to Rust.
 
-The patch touches 16 files, +2282 / −71 lines (licence notices included):
+The patch touches 16 files, +2294 / −71 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1404, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +315, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +143 / −33 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +325, new |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +145 / −33 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +124 / −3 |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |

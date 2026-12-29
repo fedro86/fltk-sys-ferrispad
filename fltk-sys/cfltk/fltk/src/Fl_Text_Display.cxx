@@ -757,6 +757,8 @@ void Fl_Text_Display::recalc_display() {
   mTopLineNumHint = mTopLineNum;
   mHorizOffsetHint = mHorizOffset;
   display_insert_position_hint = 0;
+  if (cursorRow >= 0 && rowHeight != mMaxsize && mSameRows) // FerrisPad fork: both show the same lines
+    mSameRows->scroll(mTopLineNum, mSameRows->mHorizOffsetHint);
 
   if (mContinuousWrap ||
       hscrollbarvisible != mHScrollBar->visible() ||
