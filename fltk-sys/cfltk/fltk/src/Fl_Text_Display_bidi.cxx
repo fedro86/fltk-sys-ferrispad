@@ -126,14 +126,15 @@
 /* The highest bidi level there is (UAX #9, BD2: max_depth + 1). */
 #define BIDI_MAX_LEVEL 126
 
-enum { BIDI_TEXT, BIDI_SPACES, BIDI_TAB, BIDI_SIGN };
+/* A piece's kind. (Windows' winspool.h has a BIDI_TEXT of its own.) */
+enum { BIDI_TEXT_PIECE, BIDI_SPACES, BIDI_TAB, BIDI_SIGN };
 
 /* Small, because a long line has thousands: 32 bytes. */
 struct Fl_Text_Display::Bidi_Piece {
   double x, w;                 // from zero
   int font, size;              // what its style meant when it was measured
   unsigned short start, end;   // bytes of the visual line, in logical order
-  unsigned char kind;          // BIDI_TEXT, BIDI_SPACES (U+0020 only), BIDI_TAB or BIDI_SIGN (one character)
+  unsigned char kind;          // BIDI_TEXT_PIECE, BIDI_SPACES (U+0020 only), BIDI_TAB or BIDI_SIGN (one character)
   unsigned char level;         // bidi level; odd: right to left
   unsigned char style;         // the STYLE_LOOKUP_MASK part of its style
   int rtl() const { return level & 1; }
@@ -418,9 +419,36 @@ static void bidi_draw_sign(const char *s, int n, int x, int baseline) {
   fl_font(font, size);
 }
 
+/* An isolate, LRI and PDI, keeps a sign in letters apart from the text around it.
+ Not on Windows, which draws each of the two as a dashed box, in any font, and
+ orders nothing by them. The guillemets are enough there, but in right-to-left
+ text the single one of a mark points the other way. */
+#ifdef _WIN32
+# define BIDI_SIGN_START ""
+# define BIDI_SIGN_END ""
+#else
+# define BIDI_SIGN_START "\xE2\x81\xA6"
+# define BIDI_SIGN_END "\xE2\x81\xA9"
+#endif
+
+/* Writes a bidi control into the text for the platform; returns its bytes. For
+ the same reason an isolate is written as an embedding on Windows: LRE, RLE and
+ PDF have no shape there, and order the text. Only nearly the same: a PDI with
+ no isolate to end becomes a PDF, which can end an RLE or RLO around it, and an FSI
+ is always written as LRE, whatever its text begins with. */
+static int bidi_put_control(char *d, const char *s, int len, const char *name) {
+#ifdef _WIN32
+  if (name[2] == 'I') s = name[0] == 'P' ? "\xE2\x80\xAC" : name[0] == 'R' ? "\xE2\x80\xAB" : "\xE2\x80\xAA";
+#else
+  (void)name;
+#endif
+  memcpy(d, s, len);
+  return len;
+}
+
 /* The n bytes of s with a sign in letters at each bidi control, for FLTK's own
  path: before one that begins a stretch of text and after one that ends it, so
- that both stand outside it. Isolated, a sign has no part in the order of the text around
+ that both stand outside it. Kept apart, a sign has no part in the order of the text around
  it. The caller frees it; *out gets its bytes. NULL: no memory. */
 static char *bidi_named(const char *s, int n, int *out) {
   const char *end = s + n, *name;
@@ -434,12 +462,12 @@ static char *bidi_named(const char *s, int n, int *out) {
       continue;
     }
     bool ends = name[0] == 'P'; // PDF, PDI
-    if (ends) { memcpy(d, s, len); d += len; }
-    d += sprintf(d, "\xE2\x81\xA6"); // LRI
+    if (ends) d += bidi_put_control(d, s, len, name);
+    d += sprintf(d, "%s", BIDI_SIGN_START);
     if (!bidi_is_direction_mark(name)) d += sprintf(d, "\xC2\xAB%s\xC2\xBB", name); // in guillemets
     else d += sprintf(d, "\xE2\x80%s", name[0] == 'L' ? "\xBA" : "\xB9"); // a single one
-    d += sprintf(d, "\xE2\x81\xA9"); // PDI
-    if (!ends) { memcpy(d, s, len); d += len; }
+    d += sprintf(d, "%s", BIDI_SIGN_END);
+    if (!ends) d += bidi_put_control(d, s, len, name);
     s += len;
   }
   *out = (int)(d - text);
@@ -699,7 +727,7 @@ bool Fl_Text_Display::bidi_add_pieces(Bidi_Line &line, const int *runs, int n, i
       while (a < e && s[a] == ' ') a++;
       while (b > a && s[b-1] == ' ') b--;
       if (!line.add(i, a, BIDI_SPACES, style, level) ||
-          !line.add(a, b, BIDI_TEXT, style, level) ||
+          !line.add(a, b, BIDI_TEXT_PIECE, style, level) ||
           !line.add(b, e, BIDI_SPACES, style, level))
         return false;
       i = e;
@@ -738,7 +766,7 @@ void Fl_Text_Display::bidi_measure_pieces(Bidi_Line &line) const {
         to = q.end;
       }
     }
-    if (p.kind == BIDI_TEXT) {
+    if (p.kind == BIDI_TEXT_PIECE) {
       p.w = bidi_text_width(line, p, p.start, p.end, 0, 0);
       continue;
     }
@@ -880,16 +908,25 @@ static const char *bidi_skip_letter(const char *s, const char *end) {
  the main font, so its width is what the text gets wider by when it is there.
 
  This measures the text of the piece up to a little after upTo, one to four
- times.
+ times. Windows needs none of this: it tells the places in the whole piece
+ (Fl_Graphics_Driver::place_in_text()).
  */
 double Fl_Text_Display::bidi_advance(Bidi_Line &line, const Bidi_Piece &p, int upTo) const {
   if (upTo <= p.start) return 0;
   if (upTo >= p.end) return p.w;
-  if (p.kind != BIDI_TEXT) return p.w * (upTo - p.start) / (p.end - p.start);
+  if (p.kind != BIDI_TEXT_PIECE) return p.w * (upTo - p.start) / (p.end - p.start);
   const char *s = line.str, *start = s + p.start, *end = s + p.end;
   const char *letter = bidi_skip_signs(start, end);
   const char *to = bidi_skip_marks(s + upTo, end);
   if (to >= end) return p.w;
+
+  // Windows tells the place in the whole piece, also inside a ligature.
+  int drawn = bidi_override(line, p, p.start, p.end, 0, 0);
+  string_width("", 0, p.style); // sets the style's font
+  // The text ends with the override's end, 3 bytes.
+  double place = fl_graphics_driver->place_in_text(bidi_buf, drawn, drawn - 3 - (int)(end - to));
+  if (place >= 0) return place;
+
   bool signsOnly = to <= letter;
 
   // The spaces around upTo (a piece neither starts nor ends with one), and
@@ -955,7 +992,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   // Halve the piece down to a few characters, then go through them. Each step
   // measures the text from the piece's start, so there must not be many.
   int from = p.start;
-  if (p.kind == BIDI_TEXT) {
+  if (p.kind == BIDI_TEXT_PIECE) {
     for (int to = p.end; to - from > 32; ) {
       int mid = bidi_cut(line.str, from, (from + to) / 2, to, p.end);
       if (mid == from) break;
@@ -968,7 +1005,7 @@ int Fl_Text_Display::bidi_find(Bidi_Line &line, double x, bool cursor) const {
   double before = bidi_advance(line, p, from);
   for (int i = from; i < p.end; ) {
     int next = i + 1;
-    if (p.kind == BIDI_TEXT)
+    if (p.kind == BIDI_TEXT_PIECE)
       next = (int)(fl_utf8_next_composed_char(line.str + i, line.str + p.end) - line.str);
     if (p.kind == BIDI_SIGN || next <= i || next > p.end) next = p.end;
     double after = bidi_advance(line, p, next);
@@ -1011,7 +1048,7 @@ void Fl_Text_Display::bidi_draw(Bidi_Line &line, int Y) const {
         }
         const char *s = line.str + p.start;
         int n = p.end - p.start;
-        if (p.kind == BIDI_TEXT) {
+        if (p.kind == BIDI_TEXT_PIECE) {
           n = bidi_override(line, p, p.start, p.end, 0, 0);
           s = bidi_buf;
         }
@@ -1040,6 +1077,13 @@ int Fl_Text_Display::fltk_line_zero(int lineStartPos, int lineLen) const {
   return min(0, text_area.w - handle_vline(GET_WIDTH, lineStartPos, lineLen, 0, 0, 0, 0, 0, 0));
 }
 
+/* The most bytes to measure in one go after a text of this many, with no byte wider
+ than margin; see below. */
+static double bidi_most_bytes(int measured, int margin) {
+  double fit = 2e6 / margin;
+  return 2.0 * measured > fit ? 2.0 * measured : fit;
+}
+
 /* Where find_x() starts to look for x in text on FLTK's own path: a byte
  shortly before it, and the width of the text up to there. find_x() measures
  all the text before each character it passes, so from the first byte a click
@@ -1062,9 +1106,12 @@ int Fl_Text_Display::fltk_line_zero(int lineStartPos, int lineLen) const {
  step halves what is left, and so does one whose guess is not inside it: past
  its end, or before its start, when the text up to there is narrower than the
  text after it. So the steps are few in any text. A width over 2 million
- pixels overflows in Pango, and shows as 0 or as a much smaller one. So where a
- step could go past that, it no more than doubles the text (no byte is wider
- than a row is high, or nearly). */
+ pixels overflows in Pango, and shows as 0 or as a much smaller one. So no text
+ is measured that could go far past that: only as many bytes as fit in it (no
+ byte is wider than a row is high, or nearly), or twice the text that was
+ measured before. Many signs before the first letter are measured in such
+ parts too, until x is in one of them or the letter is reached: which side of the
+ letter x is on has to be known, or find_x() goes through all the text between. */
 int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, int *width) const {
   const int margin = mMaxsize;
   int from = 0, to = len;
@@ -1072,10 +1119,20 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
   if (letter > 0 && letter < len) {
     letter = bidi_cut(s, 0, letter, len, len);
     int next = bidi_cut(s, letter, letter, len, len);
-    if (int(string_width(s, letter, style)) > x - margin) {
+    int part = 0, w = 0;
+    bool before = false; // x is before the letter
+    while (part < letter && !before) {
+      double most = bidi_most_bytes(part, margin);
+      int cut = most < letter ? bidi_cut(s, part, int(most), letter, len) : letter;
+      int last = w;
+      part = cut > part ? cut : letter;
+      w = int(string_width(s, part, style));
+      before = w > x - margin || w < last - margin; // narrower: it overflowed
+    }
+    if (before) {
       to = letter;
     } else {
-      int w = int(string_width(s, next, style));
+      w = int(string_width(s, next, style));
       if (w <= x - margin) {
         from = next;
         *width = w;
@@ -1087,7 +1144,7 @@ int Fl_Text_Display::bidi_find_near(const char *s, int len, int style, int x, in
   double at = from + 64;
   for (int step = 1; to - from > 8 && x - *width > 2 * margin; step++) {
     if (step % 4 == 0 || at <= from || at >= to) at = from + (to - from) / 2;
-    double most = 2.0 * from > 2e6 / margin ? 2.0 * from : 2e6 / margin;
+    double most = bidi_most_bytes(from, margin);
     int mid = bidi_cut(s, from, int(at < most ? at : most), to, len);
     if (mid <= from || mid >= to) break;
     int w = int(string_width(s, mid, style));
