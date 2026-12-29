@@ -380,8 +380,8 @@ static int bidi_sign_width(const char *name) {
 }
 
 /* Draws the sign of a bidi control in the current color, for text of the current
- font at x on this baseline, in a row of this top and height. */
-static void bidi_draw_sign(const char *s, int n, int x, int baseline, int top, int height) {
+ font at x on this baseline. */
+static void bidi_draw_sign(const char *s, int n, int x, int baseline) {
   int len;
   const char *name = bidi_control(s, s + n, &len);
   if (!name) return;
@@ -402,11 +402,11 @@ static void bidi_draw_sign(const char *s, int n, int x, int baseline, int top, i
     return;
   }
   // The name, a free pixel above and below it, and the border, in the middle of
-  // the row, so inside it. In a row too low for that, only the border's two sides
-  // are drawn.
+  // the height that the text's font has around the baseline, so inside the row. In
+  // a font too low for that, only the border's two sides are drawn.
   const Bidi_Signs &m = bidi_measured_signs();
-  int ink = m.bottom - m.top, border = ink + 4 <= height ? 2 : 0, h = ink + 2 * border;
-  int y = top + (height - h) / 2;
+  int height = fl_height(), ink = m.bottom - m.top, border = ink + 4 <= height ? 2 : 0, h = ink + 2 * border;
+  int y = baseline + fl_descent() - height + (height - h) / 2;
   if (border) fl_rect(x, y, w, h);
   else {
     fl_yxline(x, y, y + h - 1);

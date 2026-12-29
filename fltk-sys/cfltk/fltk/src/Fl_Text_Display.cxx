@@ -98,7 +98,7 @@ static int countlines( const char *string );
 
 // FerrisPad fork: the signs of the bidi controls, in Fl_Text_Display_bidi.cxx
 static const char *bidi_control(const char *s, const char *end, int *len);
-static void bidi_draw_sign(const char *s, int n, int x, int baseline, int top, int height);
+static void bidi_draw_sign(const char *s, int n, int x, int baseline);
 static double bidi_named_width(const char *s, int n);
 static void bidi_draw_named(const char *s, int n, int x, int y);
 static double bidi_wrap_width(const char *s, int n);
@@ -2526,7 +2526,7 @@ void Fl_Text_Display::draw_string(int style,
     if (style & SIGN_MASK) {
       // in the plain text's color: a sign in a pale comment has to be seen
       if (!(style & PRIMARY_MASK)) fl_color( active_r() ? textcolor() : fl_inactive(textcolor()) );
-      bidi_draw_sign( string, nChars, X, baseline, Y, mMaxsize );
+      bidi_draw_sign( string, nChars, X, baseline );
     }
     else if (style & NAMED_MASK)
       bidi_draw_named( string, nChars, X, baseline );
