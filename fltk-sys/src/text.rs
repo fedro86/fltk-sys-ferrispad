@@ -2801,4 +2801,5 @@ extern "C" {
     pub fn Fl_Text_Display_set_bidi_hook(hook: Fl_Text_Bidi_Hook);
     pub fn Fl_Text_Editor_set_paragraph_rtl(self_: *mut Fl_Text_Editor, rtl: ::core::ffi::c_int);
     pub fn Fl_Text_Editor_paragraph_rtl(self_: *const Fl_Text_Editor) -> ::core::ffi::c_int;
+    pub fn Fl_Text_Display_same_rows_as(self_: *mut Fl_Text_Display, other: *mut Fl_Text_Display);
 }

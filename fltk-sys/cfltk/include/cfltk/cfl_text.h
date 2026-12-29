@@ -450,6 +450,7 @@ void Fl_Text_Display_set_bidi_hook(
 );
 void Fl_Text_Editor_set_paragraph_rtl(Fl_Text_Editor *self, int rtl);
 int Fl_Text_Editor_paragraph_rtl(const Fl_Text_Editor *self);
+void Fl_Text_Display_same_rows_as(Fl_Text_Display *self, Fl_Text_Display *other);
 
 #ifdef __cplusplus
 }

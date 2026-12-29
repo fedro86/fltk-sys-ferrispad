@@ -4,8 +4,9 @@
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
 // from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
-// 2026-12-28. It is under the same license as FLTK, see the file "COPYING".
-// Source of the changed library: https://github.com/fedro86/fltk-sys-ferrispad
+// 2026-12-28 and 2026-12-29. It is under the same license as FLTK, see the
+// file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
 //
 // Fl_Text_Display.cxx includes this file at its end (it uses that file's
 // masks), so no build file lists it.
@@ -452,9 +453,10 @@ static double bidi_named_width(const char *s, int n) {
   free(text);
   return w;
 }
-static void bidi_draw_named(const char *s, int n, int x, int y) {
+static void bidi_draw_named(const char *s, int n, int x, int baseline, bool onBaseline) {
   char *text = bidi_named(s, n, &n);
-  if (text) fl_draw(text, n, x, y);
+  if (text && onBaseline) fl_graphics_driver->draw_on_baseline(text, n, x, baseline);
+  else if (text) fl_draw(text, n, x, baseline);
   free(text);
 }
 

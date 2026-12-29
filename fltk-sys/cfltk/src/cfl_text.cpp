@@ -1012,3 +1012,8 @@ int Fl_Text_Editor_paragraph_rtl(const Fl_Text_Editor *self) {
     LOCK(auto ret = self->paragraph_rtl());
     return ret;
 }
+
+// See Fl_Text_Display::same_rows_as() (FerrisPad fork).
+void Fl_Text_Display_same_rows_as(Fl_Text_Display *self, Fl_Text_Display *other) {
+    LOCK(self->same_rows_as(other));
+}
