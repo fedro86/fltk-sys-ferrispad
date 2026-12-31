@@ -148,6 +148,9 @@ it works:
   action before, and the list stays: redo then applies an action made for another
   text, and damages the text. `close_undo_action()` does the same on request: a
   replacement of the whole text then stays an undo action of its own.
+- The text fields (`Fl_Input_`) keep an undo list of their own, with the same
+  mistake: there redo can also write outside the text. After an undo or a redo,
+  the next change of a field begins an undo action of its own too.
 - `Fl_Graphics_Driver::place_in_text()` tells where a character stands in a
   text as the whole text is drawn, also inside a ligature. Only the GDI driver
   (Windows) can. The text display uses it for the cursor, clicks and the
@@ -159,7 +162,7 @@ it works:
   draws one as a dashed box: an embedding takes its place.
 - cfltk and `fltk-sys/src/text.rs` expose the five functions to Rust.
 
-The patch touches 20 files, +2827 / −110 lines (licence notices included):
+The patch touches 21 files, +2850 / −111 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
@@ -176,7 +179,8 @@ The patch touches 20 files, +2827 / −110 lines (licence notices included):
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +26 |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/src/text.rs` | +23 |
-| `fltk-sys/build/source.rs` | +16 |
+| `fltk-sys/cfltk/fltk/src/Fl_Input_.cxx` | +22 / −1 |
+| `fltk-sys/build/source.rs` | +17 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Buffer.H` | +13 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +11 |
@@ -194,7 +198,7 @@ The upstream licenses apply unchanged, to the code and to the patch:
   linking, `fltk-sys/cfltk/fltk/COPYING`. Exception 3 there asks that
   changes to FLTK be provided under sections 1, 2 and 4 of the LGPL, and
   section 2(b) that the changed files "carry prominent notices stating
-  that you changed the files and the date of any change". The thirteen FLTK
+  that you changed the files and the date of any change". The fourteen FLTK
   files changed here carry that notice at their top (`src/Fl_win32.cxx`
   for fltk-sys's own patch, see *Where it starts from*), and the new files,
   `src/Fl_Text_Display_bidi.cxx`, `src/Fl_Text_Display_arabic.cxx` and

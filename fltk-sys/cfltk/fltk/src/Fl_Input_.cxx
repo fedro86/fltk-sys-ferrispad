@@ -13,6 +13,14 @@
 //
 //     https://www.fltk.org/bugs.php
 //
+// *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
+// Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-31:
+// after an undo or a redo, the next change of the text begins an undo action
+// of its own, and so always clears the redo list.
+// Each change is marked "FerrisPad fork" below. The changes are under the same
+// license as FLTK, see the file "COPYING". Source of the changed library:
+// https://github.com/fedro86/fltk-sys-ferrispad
+//
 
 #include <FL/Fl.H>
 #include <FL/Fl_Input_.H>
@@ -42,7 +50,8 @@ public:
   undoat(0),
   undocut(0),
   undoinsert(0),
-  undoyankcut(0)
+  undoyankcut(0),
+  closed(false)
   { }
   ~Fl_Input_Undo_Action() {
     if (undobuffer)
@@ -55,6 +64,7 @@ public:
   int undocut;             // number of characters deleted there
   int undoinsert;          // number of characters inserted
   int undoyankcut;         // length of valid contents of buffer, even if undocut=0
+  bool closed;             // FerrisPad fork: the next change does not join this action
 
   /*
    Resize the undo buffer to match at least the requested size.
@@ -948,6 +958,15 @@ int Fl_Input_::replace(int b, int e, const char* text, int ilen) {
 
   put_in_buffer(size_+ilen);
 
+  // FerrisPad fork: after an undo or a redo the change begins an action of its
+  // own. The actions in the redo list fit only the text as it was until now.
+  if (undo_->closed && (e>b || ilen)) {
+    redo_list_->clear();
+    undo_list_->push(undo_);
+    undo_ = new Fl_Input_Undo_Action();
+    undo_->undoat = b;
+  }
+
   if (e>b) {
     if (b == undo_->undoat) {
       undo_->undobuffersize(undo_->undocut+(e-b));
@@ -1085,6 +1104,7 @@ int Fl_Input_::undo() {
   redo_list_->push(undo_);
   undo_ = undo_list_->pop();
   if (!undo_) undo_ = new Fl_Input_Undo_Action();
+  undo_->closed = true; // FerrisPad fork
 
   if (when()&FL_WHEN_CHANGED) do_callback(FL_REASON_CHANGED);
 
@@ -1119,6 +1139,7 @@ int Fl_Input_::redo() {
   undo_ = redo_action;
 
   int ret = apply_undo();
+  undo_->closed = true; // FerrisPad fork
   if (ret && (when()&FL_WHEN_CHANGED)) do_callback(FL_REASON_CHANGED);
 
   return ret;
