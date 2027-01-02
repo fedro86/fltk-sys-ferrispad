@@ -1104,7 +1104,8 @@ void Fl_Text_Display::overstrike(const char* text) {
   startIndent = mBuffer->count_displayed_characters( lineStart, startPos );
   indent = startIndent;
   for ( c = text; *c != '\0'; c += fl_utf8len1(*c) )
-    indent++;
+    if ( c[0] != '\r' || c[1] != '\n' ) // FerrisPad fork: a CR LF is one
+      indent++;
   endIndent = indent;
 
   /* find which characters to remove, and if necessary generate additional
@@ -4334,7 +4335,8 @@ int Fl_Text_Display::handle_rmb(int readonly) {
     // if the user clicked inside an existing selection, keep
     // the selection
   } else {
-    if ((txtbuf->char_at(newpos) == 0) || (txtbuf->char_at(newpos) == '\n')) {
+    if ((txtbuf->char_at(newpos) == 0) || (txtbuf->char_at(newpos) == '\n') ||
+        (txtbuf->cursor_align(newpos + 1) == newpos)) { // FerrisPad fork: before a CR LF
       // if clicked to the right of the line or text end, clear the
       // selection and set the cursor at the end of the line
       txtbuf->select(newpos, newpos);

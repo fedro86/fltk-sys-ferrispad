@@ -154,7 +154,10 @@ it works:
   position inside to the one before the CR, for the cursor and for what a click
   finds, and `next_cursor()` is `next_char()` over both. `next_char()` and
   `prev_char()` still stop between them, since the layout of the lines needs it.
-  So does a selection that the application makes. A lone CR is what it was.
+  So does a selection that the application makes. A right click beside a line
+  that ends with a CR LF selects nothing, as beside one that ends with an LF, and
+  a pasted CR LF takes the place of one character in overstrike mode. A lone CR
+  is what it was.
 - The text fields (`Fl_Input_`) keep an undo list of their own, with the same
   mistake: there redo can also write outside the text. After an undo or a redo,
   the next change of a field begins an undo action of its own too.
@@ -169,13 +172,13 @@ it works:
   draws one as a dashed box: an embedding takes its place.
 - cfltk and `fltk-sys/src/text.rs` expose the five functions to Rust.
 
-The patch touches 21 files, +2892 / −118 lines (licence notices included):
+The patch touches 21 files, +2896 / −120 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1699, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +325, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +264 / −53 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +268 / −55 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +133 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
