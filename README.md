@@ -148,6 +148,13 @@ it works:
   action before, and the list stays: redo then applies an action made for another
   text, and damages the text. `close_undo_action()` does the same on request: a
   replacement of the whole text then stays an undo action of its own.
+- The cursor never stands inside a CR LF, and Backspace and Delete take the two
+  together. In FLTK the CR is a character of the line, so what is typed at the
+  end of the line comes between them. `Fl_Text_Buffer::cursor_align()` takes a
+  position inside to the one before the CR, for the cursor and for what a click
+  finds, and `next_cursor()` is `next_char()` over both. `next_char()` and
+  `prev_char()` still stop between them, since the layout of the lines needs it.
+  So does a selection that the application makes. A lone CR is what it was.
 - The text fields (`Fl_Input_`) keep an undo list of their own, with the same
   mistake: there redo can also write outside the text. After an undo or a redo,
   the next change of a field begins an undo action of its own too.
@@ -162,26 +169,26 @@ it works:
   draws one as a dashed box: an embedding takes its place.
 - cfltk and `fltk-sys/src/text.rs` expose the five functions to Rust.
 
-The patch touches 21 files, +2850 / −111 lines (licence notices included):
+The patch touches 21 files, +2892 / −118 lines (licence notices included):
 
 | File | Lines |
 |------|-------|
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_bidi.cxx` | +1699, new |
 | `fltk-sys/cfltk/fltk/src/Fl_Text_Display_arabic.cxx` | +325, new |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +252 / −49 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Display.cxx` | +264 / −53 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Text_Display.H` | +133 / −3 |
 | `fltk-sys/cfltk/fltk/src/Fl_Small_Map.H` | +59, new |
 | `fltk-sys/cfltk/fltk/src/fl_utf8.cxx` | +58 / −23 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +57 / −23 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.cxx` | +45 |
 | `fltk-sys/cfltk/fltk/src/drivers/GDI/Fl_GDI_Graphics_Driver_font.cxx` | +43 / −1 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Buffer.cxx` | +34 / −22 |
 | `fltk-sys/cfltk/fltk/src/Fl_Graphics_Driver.cxx` | +27 |
+| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +27 / −14 |
 | `fltk-sys/cfltk/src/cfl_text.cpp` | +26 |
-| `fltk-sys/cfltk/fltk/src/Fl_Text_Editor.cxx` | +24 / −12 |
 | `fltk-sys/src/text.rs` | +23 |
 | `fltk-sys/cfltk/fltk/src/Fl_Input_.cxx` | +22 / −1 |
 | `fltk-sys/build/source.rs` | +17 |
-| `fltk-sys/cfltk/fltk/FL/Fl_Text_Buffer.H` | +13 |
+| `fltk-sys/cfltk/fltk/FL/Fl_Text_Buffer.H` | +17 |
 | `fltk-sys/cfltk/fltk/src/drivers/Cairo/Fl_Cairo_Graphics_Driver.H` | +12 |
 | `fltk-sys/cfltk/include/cfltk/cfl_text.h` | +11 |
 | `fltk-sys/cfltk/fltk/FL/Fl_Graphics_Driver.H` | +10 |

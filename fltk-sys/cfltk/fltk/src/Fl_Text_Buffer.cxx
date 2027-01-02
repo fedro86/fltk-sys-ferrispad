@@ -17,7 +17,8 @@
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
 // a change of the tab distance is not an edit; after an undo or a redo, the
 // next change of the text begins an undo action of its own, and so always clears
-// the redo list; close_undo_action().
+// the redo list; close_undo_action(). On 2027-01-02: cursor_align() and
+// next_cursor(), for which a CR LF is one character.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -1091,7 +1092,7 @@ int Fl_Text_Buffer::word_start(int pos) const {
     pos = prev_char(pos);
   }
   if (is_word_separator(pos))
-    pos = next_char(pos);
+    pos = next_cursor(pos); // FerrisPad fork
   return pos;
 }
 
@@ -2164,6 +2165,27 @@ int Fl_Text_Buffer::next_char(int pos) const {
 int Fl_Text_Buffer::next_char_clipped(int pos) const
 {
   return next_char(pos);
+}
+
+/*
+ FerrisPad fork: where the cursor stands for pos: before a CR LF, if pos is
+ between the two. next_char() and prev_char() still stop there: the layout of
+ the lines counts on each newline having a position of its own.
+ */
+int Fl_Text_Buffer::cursor_align(int pos) const
+{
+  bool inside = pos > 0 && pos < mLength && byte_at(pos) == '\n' && byte_at(pos - 1) == '\r';
+  return inside ? pos - 1 : pos;
+}
+
+/*
+ FerrisPad fork: the cursor's position after the character at pos, which can
+ be a CR LF.
+ */
+int Fl_Text_Buffer::next_cursor(int pos) const
+{
+  int next = next_char(pos);
+  return cursor_align(next) == next ? next : next + 1;
 }
 
 /*

@@ -17,7 +17,7 @@
 //
 // *** THIS FILE IS CHANGED: it is not the file FLTK 1.4.5 publishes. ***
 // Changed by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-29:
-// close_undo_action().
+// close_undo_action(); on 2027-01-02: cursor_align() and next_cursor().
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -755,6 +755,10 @@ public:
   // Returns the index of the next character.
   int next_char(int pos) const;
   int next_char_clipped(int pos) const;
+
+  // FerrisPad fork: for the cursor, a CR LF is one character.
+  int cursor_align(int pos) const;
+  int next_cursor(int pos) const;
 
   /**
    Align an index into the buffer to the current or previous UTF-8 boundary.

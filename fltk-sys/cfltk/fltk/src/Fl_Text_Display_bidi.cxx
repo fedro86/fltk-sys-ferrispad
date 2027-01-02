@@ -4,8 +4,8 @@
 // *** THIS FILE IS NOT PART OF FLTK 1.4.5. ***
 // Added by FerrisPad (https://github.com/fedro86/ferrispad) on 2026-12-27,
 // from code first written in Fl_Text_Display.cxx on 2026-12-20; changed on
-// 2026-12-28 and 2026-12-29. It is under the same license as FLTK, see the
-// file "COPYING". Source of the changed library:
+// 2026-12-28, 2026-12-29 and 2027-01-02. It is under the same license as FLTK,
+// see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
 //
 // Fl_Text_Display.cxx includes this file at its end (it uses that file's
@@ -1472,7 +1472,7 @@ bool Fl_Text_Display::bidi_between(int from, int to) const {
 bool Fl_Text_Display::step_in_row(const Bidi_Line *line, Bidi_Place &at, int dir) const {
   if (!line) {
     int next = dir < 0 ? mBuffer->prev_char_clipped(at.pos) : mBuffer->next_char(at.pos);
-    int end = at.row + at.len;
+    int end = mBuffer->cursor_align(at.row + at.len);
     if (dir < 0 ? at.pos <= at.row : at.pos >= end || (next >= end && row_is_cut(at.row, at.len)))
       return false;
     at.pos = max(next, at.row);

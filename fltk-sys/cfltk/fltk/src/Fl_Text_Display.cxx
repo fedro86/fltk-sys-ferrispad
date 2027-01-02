@@ -24,7 +24,8 @@
 // (Fl_Text_Display_arabic.cxx); and find_x() starts near the character it looks
 // for.
 // Also on 2026-12-29: rows that are laid out again keep the text at the top of
-// the view, and the cursor that is to be shown is shown.
+// the view, and the cursor that is to be shown is shown. On 2027-01-02: the
+// cursor never stands inside a CR LF.
 // Each change is marked "FerrisPad fork" below. The changes are under the same
 // license as FLTK, see the file "COPYING". Source of the changed library:
 // https://github.com/fedro86/fltk-sys-ferrispad
@@ -926,6 +927,7 @@ void Fl_Text_Display::draw_range(int startpos, int endpos) {
 void Fl_Text_Display::insert_position( int newPos ) {
   IS_UTF8_ALIGNED2(buffer(), newPos)
 
+  newPos = buffer()->cursor_align(newPos); // FerrisPad fork
   /* make sure new position is ok, do nothing if it hasn't changed */
   if ( newPos == mCursorPos ) return;
   if ( newPos < 0 ) newPos = 0;
@@ -1112,7 +1114,7 @@ void Fl_Text_Display::overstrike(const char* text) {
     if ( p == buf->length() )
       break;
     ch = buf->char_at( p );
-    if ( ch == '\n' )
+    if ( ch == '\n' || buf->cursor_align(p + 1) == p ) // FerrisPad fork: or a CR LF
       break;
     indent++;
     if ( indent == endIndent ) {
@@ -1398,7 +1400,7 @@ int Fl_Text_Display::move_right() {
   if ( mCursorPos >= mBuffer->length() )
     return 0;
   int p = insert_position();
-  int q = buffer()->next_char(p);
+  int q = buffer()->next_cursor(p); // FerrisPad fork
   insert_position(q);
   return 1;
 }
@@ -1904,6 +1906,8 @@ void Fl_Text_Display::buffer_modified_cb( int pos, int nInserted, int nDeleted,
     else
       textD->mCursorPos += nInserted - nDeleted;
   }
+  // FerrisPad fork: the edit can have put a CR before an LF
+  textD->mCursorPos = buf->cursor_align(textD->mCursorPos);
 
   // refigure scrollbars & stuff
   textD->display_needs_recalc(); // textD->resize(textD->x(), textD->y(), textD->w(), textD->h());
@@ -2904,10 +2908,11 @@ int Fl_Text_Display::xy_to_position( int X, int Y, int posType ) const {
   lineLen = vline_length( visLineNum );
 
   int mode = (posType == CURSOR_POS) ? FIND_CURSOR_INDEX : FIND_INDEX; // STR #2788
-  return handle_vline(mode,
+  return buffer()->cursor_align( // FerrisPad fork
+         handle_vline(mode,
                       lineStart, lineLen, 0, 0,
                       0, 0,
-                      text_area.x, X);
+                      text_area.x, X));
 }
 
 
@@ -4237,6 +4242,9 @@ int fl_text_drag_prepare(int pos, int key, Fl_Text_Display* d) {
         d->mCursorPos = end;
       }
       d->mCursorAfter = (d->mCursorPos==end); // FerrisPad fork
+      // FerrisPad fork: a selection of the application can end inside a CR LF
+      d->dragPos = d->buffer()->cursor_align(d->dragPos);
+      d->mCursorPos = d->buffer()->cursor_align(d->mCursorPos);
       return 1;
     }
   }
